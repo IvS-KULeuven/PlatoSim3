@@ -23,6 +23,7 @@ from prettytable import PrettyTable
 import scipy
 from scipy.stats import gaussian_kde
 from scipy import constants as c
+from tqdm import tqdm
 
 # Backward compatability
 try:
@@ -114,23 +115,17 @@ def fileMatch(fileList, stringList):
     returns the list of files from fileList in which all strings from stringList 
     can be found, in any order Case sensitive.
     """
-
     while (len(stringList)>1):
         fileList = fileMatch(fileList,[stringList.pop()])
     return [file for file in fileList if fnmatch.fnmatch(file,'*'+stringList[0]+"*")]
 
 
-
-
-
 def fileSelect(stringList, location="./", listOrder=0):
-
     """fileSelect(stringList, location="./", listOrder=0)
 
     Returns a list of all files in 'location' with name matching every string in the list
     If listOrder is True, the ordering is forced to be identical to the one in stringList
     """
-    
     allfiles = os.listdir(location)
     if listOrder:
         pattern = "*"
@@ -142,15 +137,10 @@ def fileSelect(stringList, location="./", listOrder=0):
     else:
         return fileMatch(allfiles, stringList)
 
-
-
-
     
 def getFunctions(script):
-
     """Fetch names of class functions.
     """
-    
     names = inspect.getmembers(script, inspect.isfunction)
     funcs = [item[0] for item in names]
     t = PrettyTable()
@@ -159,11 +149,7 @@ def getFunctions(script):
     return t
     
 
-
-
-
 def tqdmBar():
-
     """Add-on function to be used in a for statement with tqdm library.
 
     Example:
@@ -171,15 +157,10 @@ def tqdmBar():
     >>> for i in tqdm(range(<number of loops>), bar_format=ut.tqdmBar()):
             <loop over something>
     """
-
     return "{l_bar}{bar:50}{r_bar}{bar:-50b}"
 
 
-
-
-
 def compilation(i, i_max, text=''):
-
     """Custum function to print out a compilation-time-bar in the terminal.
 
     Parameters
@@ -201,27 +182,19 @@ def compilation(i, i_max, text=''):
         compilation(i, len(ra), 'Computing pixel positions')
     print; print('')
     """
-
     # Running percentage calculation
-
     percent = (i + 1) / (i_max * 1.0) * 100
 
     # We here divide by 2 as the length of the bar is only 50 characters:
-
     bar = "[" + "-" * int(percent / 2) + '>' + " " * (50 - int(percent / 2)) + "] {}% {}" \
         .format(int(percent), text)
 
     # Print and clean-up
-
     sys.stdout.write(u"\u001b[1000D" + bar)
     sys.stdout.flush()
 
 
-    
-
-
-def downloadFromFTP(filename, outputDir=False, server='plato'):
-
+def downloadFromFTP(filename, outputDir=False, server='plato', pwd=None):
     """Function to download file from KUL FTP.
     
     Parameters
@@ -236,13 +209,10 @@ def downloadFromFTP(filename, outputDir=False, server='plato'):
     ------
     File with <filename> is saved in <outputDir>
     """
-
     # Assume that no suffix means a folder of data
     # If true then download folder and it entire content
     # If flase simply download the requested file
-    
     ftp_filename = Path(filename)
-
     if ftp_filename.suffix:
         ftp_subpath = ftp_filename.parents[0]
         permission  = False
@@ -251,19 +221,14 @@ def downloadFromFTP(filename, outputDir=False, server='plato'):
         permission  = True
         
     # If file on FTP is within a folder, create folder locally
-
     if not outputDir:
         outputDir = os.getenv('PLATO_PROJECT_HOME') + '/inputfiles'
-        
     outputDir = outputDir / ftp_subpath
     outputDir.mkdir(parents=True, exist_ok=True)
         
     # Login to server
     # For plato: Download a single file
     # For platodata: Download all files in a folder
-    #ftp = 'ftp://plato:miSotalP@ftp.ster.kuleuven.be'
-    #ftp = 'ftp://platodata:i9Pidw1bXIFShGYb0jI8@ftp.ster.kuleuven.be/PLATOSIM'
-    
     ftp = ftplib.FTP('ftp.ster.kuleuven.be')
     
     if server == 'plato':
@@ -275,13 +240,10 @@ def downloadFromFTP(filename, outputDir=False, server='plato'):
         errorcode('error', f'Server name {server} is not valid!')
             
     # Fetch all the files
-        
     for filename in files:
         
         # Only try to save file if is do not exist
-
         local_file = Path(outputDir) / filename
-
         if not local_file.is_file():
 
             # Download file
@@ -302,26 +264,20 @@ def downloadFromFTP(filename, outputDir=False, server='plato'):
                 local_file.chmod(755)
 
         # Close connection
-    
         ftp.quit()
 
         # Login each time for download due to timeout
-        
         if server == 'platodata' and not filename == files[0]:
             ftp = ftplib.FTP('ftp.ster.kuleuven.be')
-            ftp.login(user=server, passwd='i9Pidw1bXIFShGYb0jI8')
+            ftp.login(user=server, passwd=pwd)
             ftp.cwd(f'PLATOSIM/{ftp_subpath}')
 
 
-
-
 def get_passband(passband='plato', response='absolute', interpolate=False, k=3, n=1000):
-
     """Fetch normalised passband data.
 
     Passbands available: [plato, cheops, tess, kepler]
     """
-
     # Import passband
     path = Path(os.getenv("PLATO_PROJECT_HOME")) / 'inputfiles/data_varsim'
     df  = pd.read_csv(f"{path}/passband_{passband}.txt", comment='#')
@@ -343,20 +299,14 @@ def get_passband(passband='plato', response='absolute', interpolate=False, k=3, 
 
     return wvl, tra
 
-    
 
-
-    
 #--------------------------------------------------------------#
 #                      PANDAS OPERATIONS                       #
 #--------------------------------------------------------------#
 
-
 def pdAddColumn(df, newCol, name):
-
     """Add a column to an exisiting pandas data frame as first entry.
     """
-
     df[name] = newCol
     cols = df.columns.tolist()
     cols = cols[-1:] + cols[:-1]
@@ -364,16 +314,11 @@ def pdAddColumn(df, newCol, name):
     return df[cols]
 
 
-
-
-
 def pdMoveRowToFirst(df, target_row, reset_index=True):
-
     """ Move target row to first element of list.
 
     NOTE: Only works for df with a reset index.
     """
-
     dex = [target_row] + [i for i in range(df.shape[0]) if i != target_row]
 
     if reset_index:
@@ -381,15 +326,10 @@ def pdMoveRowToFirst(df, target_row, reset_index=True):
     else:
         return df.iloc[dex]
 
-    
-
-
 
 def pdMergeRows(df0, df1, identical=True):
-
     """Merge two data frames and keep (non)identical rows.
     """
-    
     dex = df1.set_index(list(df1.columns)).index
     if identical:
         return df0.loc[df0.set_index(list(df0.columns)).index.isin(dex)]
@@ -397,25 +337,18 @@ def pdMergeRows(df0, df1, identical=True):
         return df0.loc[~df0.set_index(list(df0.columns)).index.isin(dex)]
 
 
-
-
-
 def votable2pandas(votable):
-
     """Function to convert a votable to a pandas data frame.
 
     Resource: https://gist.github.com/icshih/52ca49eb218a2d5b660ee4a653301b2b
     """
-
     table = votable.get_first_table().to_table(use_names_over_ids=True)
     return table.to_pandas()
 
 
 def pdWeightedAverage(df, value, weight):
-
     """Function to calculate a weighted average
     """    
-
     val = df[value]
     wt  = df[weight]
     return (val * wt).sum() / wt.sum()
@@ -425,49 +358,31 @@ def pdWeightedAverage(df, value, weight):
 #                       NUMPY OPERATIONS                       #
 #--------------------------------------------------------------#
 
-    
 def findNearestIndex(array, value):
-
     """Find the nearest value within an numpy array.
     """
-
     return (np.abs(np.asarray(array) - value)).argmin()
 
 
-
-
-
 def medianAbsoluteDeviation(array):
-
     """Calculate the Median Abosolute Deviation (MAD) of an array.
     """
-    
     return np.sum(np.abs(array - np.median(array))) / len(np.ravel(array))
 
 
-
-
-
 def rootMeanSquare(array):
-
     """Calculate the Root Mean Square (RMS) of an array.
     """
-    
     return np.sqrt(np.mean(array ** 2))
 
 
-
-
-
 def convolve(data0, filtertype, n): 
-
     """Function to apply filter convolution.
 
     The utility takes the flatten data, a string with the desired filter, 
     and n number of points is should smooth the data with. Compared to the
     bottleneck package this function do not leave an offset.
     """
-
     # Constants:
     data  = data0.copy()           # Avoid overwritting data:
     data_new = np.zeros(len(data)) # To pick up new data
@@ -497,11 +412,7 @@ def convolve(data0, filtertype, n):
     return data_new
 
 
-
-
-
 def normalize(signal, factor=1e6, length=-1):
-
     """Normalize a signal with the option to factorize it.
 
     Parameters
@@ -519,29 +430,17 @@ def normalize(signal, factor=1e6, length=-1):
     relative_signal : narray
         Normalized relative signal is returned. Default unit in [ppm].
     """
-
     return (signal / np.nanmedian(signal[:int(length)]) - 1) * factor
 
 
-
-
-
-
 def evalLinReg(x, y, x0):
-
     """Evaluate a simple linear regresion in point x0.
     """
-    
     coeff = np.polyfit(x, y, 1)
-
     return coeff[0] * x0 + coeff[1]
 
 
-
-
-
 def sortAfterDensity(x, y): 
-
     """Enable the usage of a slider to show multiple images.
 
     Parameters
@@ -558,24 +457,17 @@ def sortAfterDensity(x, y):
     -------
     >> plt.scatter(x, y, c=z, cmap='jet')
     """
-
     # Calculate the point density
-    
     xy = np.vstack([x,y])
     z = gaussian_kde(xy)(xy)
 
     # Sort the points by density with densest points last
-
     dex = z.argsort()
 
     return x[dex], y[dex], z[dex], dex
 
 
-
-
-
 def imageClip(inputArray, norm="percentile", sigma=2):
-
     """Performs custom scaling of the input numpy array.
 
     Parameters
@@ -599,48 +491,35 @@ def imageClip(inputArray, norm="percentile", sigma=2):
 
     NOTE: This is a help function for simfile.showImage()
     """
-    
     # Input image array
-
     image = np.array(inputArray, copy=True)
 
     # Methods that return array values
-
     if norm == "percentile":
         clipPercentile = sigma
         vmin = np.percentile(image, clipPercentile).astype(int)
         vmax = np.percentile(image, 100-clipPercentile).astype(int)
         norm = Normalize(vmin, vmax)
-        
     elif norm == "auto":
         image = imageNorm(image, "linear", sigma)
         vmin  = image.min()
         vmax  = image.max()
         norm  = None
-
     elif norm == "minmax":
         vmin = image.min()
         vmax = image.max()
         norm = Normalize(vmin, vmax)
-
     elif norm == 'log':
         vmin = image.min()
         vmax = image.max()
         norm = LogNorm(vmin, vmax)
-            
     else:
         print('ERROR: imageClip(): Not a valid scaling!')
-
-    # That's it!
 
     return image, norm, vmin, vmax
 
 
-
-
-
 def imageNorm(inputArray, norm="linear", sigma=2, scale_min=None, scale_max=None):
-
     """Performs custom scaling of the input numpy array.
 
     Parameters
@@ -662,38 +541,31 @@ def imageNorm(inputArray, norm="linear", sigma=2, scale_min=None, scale_max=None
     image : ndarray
         Normalized image array.
     """
-    
     # Input image array
-
     image = np.array(inputArray, copy=True)
 
     # Extract image information
-
     image_min  = image.min()
     image_max  = image.max()
     image_mean = image.mean()
     image_std  = image.std()
 
     # Default scaling is 2 sigma
-
     if scale_min is None:
         scale_min = image_mean - sigma * image_std
     if scale_max is None:
         scale_max = image_mean + sigma * image_std
 
     # Clip data
-
     image = image.clip(min=scale_min, max=scale_max)
 
     # Function below return normalized image arrat -> [0,1]
-
     if norm == "linear":
         image = (image - scale_min) / (scale_max - scale_min)
         indices = np.where(image < 0)
         image[indices] = 0.0
         indices = np.where(image > 1)
         image[indices] = 1.0
-
     elif norm == "log":
         factor = np.log10(scale_max - scale_min)
         indices0 = np.where(image < scale_min)
@@ -702,7 +574,6 @@ def imageNorm(inputArray, norm="linear", sigma=2, scale_min=None, scale_max=None
         image[indices0] = 0.0
         image[indices2] = 1.0
         image[indices1] = np.log10(image[indices1]) / factor
-
     elif norm == "sqrt":
         image = image - scale_min
         indices = np.where(image < 0)
@@ -711,7 +582,6 @@ def imageNorm(inputArray, norm="linear", sigma=2, scale_min=None, scale_max=None
         image = image / math.sqrt(scale_max - scale_min)
         image = np.sqrt(image)
         image = image / np.sqrt(scale_max - scale_min)
-
     elif norm == "asinh":
         non_linear = 2.0
         factor = np.arcsinh((scale_max - scale_min) / non_linear)
@@ -721,25 +591,17 @@ def imageNorm(inputArray, norm="linear", sigma=2, scale_min=None, scale_max=None
         image[indices0] = 0.0
         image[indices2] = 1.0
         image[indices1] = np.arcsinh((image[indices1] - scale_min) / non_linear) / factor
-            
     else:
         print("ERROR: Not valid scaling for 'imgScale'")
 
-    # That's it!
-
     return image
-
-
-
 
 
 #--------------------------------------------------------------#
 #                       GENERAL ASTRONOMY                      #
 #--------------------------------------------------------------#
 
-
 def massLuminosityRelation(R, Teff):
-
     """Calculate mass using M-L relation.
 
     Using the Teff in the mass-luminosity relation, one can find
@@ -754,9 +616,7 @@ def massLuminosityRelation(R, Teff):
     return R**(1/2) * Teff/5777.
 
 
-
 def radialDistance(alpha1, delta1, alpha2, delta2):
-
     """Radial distance between two equatorial coordinates.
 
     The shortest angular distance between two points on the 
@@ -774,30 +634,25 @@ def radialDistance(alpha1, delta1, alpha2, delta2):
     ------
     Radial distance between coordinates [deg]
     """
-    
     alpha1 = np.deg2rad(alpha1)
     alpha2 = np.deg2rad(alpha2)
     delta1 = np.deg2rad(delta1)
     delta2 = np.deg2rad(delta2)
-    
     cosR = (np.sin(delta1) * np.sin(delta2) +
             np.cos(delta1) * np.cos(delta2) * np.cos(alpha1-alpha2))
     
     return np.rad2deg(np.arccos(cosR))
 
 
-
 def getContaminants(dt, dc, column='PIC', radius=60):
     """Match contaminating sources from dc to targets of dt.
     """
-    from tqdm import tqdm
-    
     # Query radial distance [arcsec]
     x = radius/3600.
 
     # Loop over each target
-    
     for i in tqdm(range(dt.shape[0]), bar_format=tqdmBar()):
+
         # Select target star
         dt_i = dt.iloc[i]
 
@@ -824,9 +679,7 @@ def getContaminants(dt, dc, column='PIC', radius=60):
             df = pd.concat([df, dc_i])
 
     # Save to feather files
-
     return df.reset_index(drop=True)
-
 
 
 def cart2pol(x, y):
@@ -849,7 +702,6 @@ def cart2pol(x, y):
 
 
 def mm2pixels(distanceMm, focalLength, plateScale):
-
     """Conversion from millimeters to pixels.
 
     Parameters
@@ -866,17 +718,12 @@ def mm2pixels(distanceMm, focalLength, plateScale):
     distancePixels : float
     Distance [pixels]
     """
-    
     distancePixels = (np.degrees( np.arctan(distanceMm / focalLength)) /
                       plateScale * c.degree / c.arcsec)
     return distancePixels
 
 
-
-
-
 def cpd2muhz(freq):
-
     """Convert cycles/day to muHz.
 
     Parameters
@@ -892,10 +739,7 @@ def cpd2muhz(freq):
     return 1e6/86400 * freq
 
 
-
-
 def muhz2cpd(freq):
-
     """Convert muHz to cycles/day.
 
     Parameters
@@ -911,10 +755,7 @@ def muhz2cpd(freq):
     return 86400/1e6 * freq
 
 
-
-
 def ppt2mmag(flux):
-
     """Convert relative flux [ppt] to relative magnitude [mmag].
 
     Parameters
@@ -930,11 +771,7 @@ def ppt2mmag(flux):
     return 2.5 * np.log10(flux/1e3 + 1) * 1e3
 
 
-
-
-
 def mmag2ppt(dmag):
-
     """Convert relative magnitude [mmag] to relative flux [ppt].
 
     Parameters
@@ -950,11 +787,7 @@ def mmag2ppt(dmag):
     return (10**(dmag / 2.5 / 1e3) - 1) * 1e3
 
 
-
-
-
 def fromMagToFlux(mag):
-
     """Convert relative magnitude to relative flux.
 
     Parameters
@@ -967,15 +800,10 @@ def fromMagToFlux(mag):
     flux : ndarray
         Relative flux
     """
-
     return 10**(-0.4*mag)
 
 
-
-
-
 def fromMagToRelativeFlux(mag, norm=1e6):
-
     """Convert magnitude to relative flux
 
     Parameters
@@ -990,17 +818,11 @@ def fromMagToRelativeFlux(mag, norm=1e6):
     flux : ndarray
         Relative flux scaled after the normalisation constant.
     """
-    
     flux = fromMagToFlux(mag)
-
     return (flux / np.nanmedian(flux) - 1) * norm
 
 
-
-
-
 def normFlux(flux, norm=1e3):
-
     """Convert magnitude to relative flux
 
     Parameters
@@ -1015,7 +837,6 @@ def normFlux(flux, norm=1e3):
     flux : ndarray
         Relative flux scaled after the normalisation constant.
     """
-
     return (flux / np.nanmedian(flux) - 1) * norm
 
 
@@ -1023,11 +844,9 @@ def normFlux(flux, norm=1e3):
 #                        PLATO SPECIFIC                        #
 #--------------------------------------------------------------#
 
-
 def stellarFlux(Vmag, exposureTime, fluxm0=1.00238e8,
                 throughputBandwidth=400, transmissionEfficiency=0.76,
                 lightCollectingArea=0.01131, quantumEfficiency=0.87):
-
     """Compute the stellar flux given the instrumental characteristics.
 
     Parameters
@@ -1052,18 +871,12 @@ def stellarFlux(Vmag, exposureTime, fluxm0=1.00238e8,
     flux : float
         Instrumental stellar flux [e-/exposure]
     """
-
     photonFlux = (fluxm0 * throughputBandwidth * transmissionEfficiency *
                   lightCollectingArea * pow(10.0, -0.4 * Vmag) * exposureTime)
-
     return photonFlux * quantumEfficiency
 
 
-
-
-
 def passbandConversionV2P(mag, Teff, inverse=False, method='fialho'):
-
     """Coversion between Johnson-Cousin V magnitude and the PLATO passband P.
     
     Parameters
@@ -1088,11 +901,8 @@ def passbandConversionV2P(mag, Teff, inverse=False, method='fialho'):
     - Marchiori et al. (2019) conversion (Eq. 5 and 6) is extracted 
       using synthetic stellar spectra from the POLLOX database. The
       conversion is valid for Teff = 4000-15000 K (not for M-dwarfs).
-
     """
-
     # Bolometric scaling relation
-
     if method == 'fialho':
         # Fialho et al. (2024)
         c   = [-2.366e-12, 8.126e-8, -9.279e-4, 3.499]
@@ -1103,18 +913,13 @@ def passbandConversionV2P(mag, Teff, inverse=False, method='fialho'):
     bol = c[0]*Teff**3 + c[1]*Teff**2 + c[2]*Teff + c[3]
 
     # From V to P (or P to V if inverse it True)
-
     if inverse:
         return mag + bol
     else:
         return mag - bol
 
 
-
-
-
 def passbandConversionG2P(mag, BP_RP, inverse=False, camera='normal', stage='dwarf'):
-
     """Conversion from Gaia G_0 magnitude to the PLATO passband.
     
     The calibration relation is derived in PLATO-UPD-SCI-TN-0019, Sect. 6.
@@ -1132,9 +937,7 @@ def passbandConversionG2P(mag, BP_RP, inverse=False, camera='normal', stage='dwa
     P : float, narray
         The PLATO passband magnitude of star(s).
     """
-
     # Define coefficient to transform from G to P
-    
     if camera == 'normal':
         if stage == 'dwarf': 
             coeff = [-0.3613390, 0.0632494, 0.0301607, -0.0163962, 0.0027984, -0.0001679]
@@ -1145,21 +948,17 @@ def passbandConversionG2P(mag, BP_RP, inverse=False, camera='normal', stage='dwa
     elif camera == 'fast_red':
         coeff = [-0.6795686, 0.0539941, 0.0331913, -0.0123407, 0.0019006, -0.0001174]
 
+    # Calculate colour
     color = np.sum([coeff[i-1] * BP_RP**i for i in range(1,7)], axis=0)
 
     # From G to P (or P to G if inverse=True)
-    
     if inverse:
         return mag - color 
     else:
         return mag + color
  
     
-
-
-    
 def getPointingField(name, unit='deg', system='icrs'):
-
     """Function to fetch pointing field coordinates.
 
     Small function that takes a string of numbers (here of magnitudes)
@@ -1178,7 +977,6 @@ def getPointingField(name, unit='deg', system='icrs'):
     ------
     Sky coordinates (alpha, delta, kappa) [deg]
     """
-
     PF = {'NPF':   [265.08002279,  39.5836954,  -10.0000],  # PIC 1.1.0
           'SPF':   [ 86.79870508, -46.39594703,  10.0000],  # PIC 1.1.0
           'LOPN1': [277.18023,     52.85952,    -13.9947],  # PIC 2.0.0
@@ -1186,14 +984,12 @@ def getPointingField(name, unit='deg', system='icrs'):
           'KUL20': [ 86.79870508, -46.39594703,  0.0]}      # TN of KUL20
 
     # Check data field exists
-    
     try:
         p = PF[name]
     except KeyError:
         errorcode('error', 'Not valid Plato field! Use {LOPS2, LOPN1, SPF, NPF}')
 
     # Convert units and return
-    
     if unit == 'deg':
         return p[0], p[1], p[2]
     elif unit == 'rad':
@@ -1201,12 +997,8 @@ def getPointingField(name, unit='deg', system='icrs'):
     else:
         errorcode('error', 'Unit do not exist! Use either "deg" or "rad"')
 
-
-
-
         
 def getSolarPanelOrientation(kappa, quarter):
-
     """Fetch solar panel orientation for specific mission quarter.
 
     Parameters
@@ -1220,15 +1012,10 @@ def getSolarPanelOrientation(kappa, quarter):
     ------
     The corrected roll angle of the spacecraft [deg]
     """
-
     return math.fmod(quarter * 90, 360) - 90 + kappa        
 
 
-
-
-
 def getJitterNoiseLimitNSR(rms, tdur=3600, camType='normal'):
-
     """NSR estimate of the systematic jitter noise component.
 
     Parameters
@@ -1244,34 +1031,17 @@ def getJitterNoiseLimitNSR(rms, tdur=3600, camType='normal'):
     ------
     NSR : float
     """
-
     # Amplitude Spectral Density of the jitter [ppm/sqrt(muHz)]
-    
     ASD = 2 * rms / np.sqrt(1e-6)
 
     # Choose cycle and exposure time [s] for either the normal (N) or fast (F) cameras
-
     if camType == 'normal':
         tcyc = 25.
     elif camType == 'fast':
         tcyc = 2.5
 
     # Calculate the jitter noise in time domain
-
     return ASD * np.sqrt(tcyc / tdur) 
-
-    # PSD domain from Boner+2024:
-    # ASD_jitter = 0.54   # [ppm / sqrt(muHz)]
-    # x1 = 25     # [s]
-    # x2 = 3600   # [s]
-    # y1 = 40000  # [muHz]
-    # y2 = 278    # [muHz]
-    # a = (y2-y1)/(x2-x1)
-    # f = a * (tdur - x1) + y1
-    # nsr = ASD_jitter * np.sqrt(f)
-
-
-
 
         
 def getPhotonNoiseLimitNSR(mag, passband='P', camType='normal', ncam=1, ntra=1, tdur=3600):
