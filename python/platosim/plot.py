@@ -55,21 +55,17 @@ pt = 0.1  # Percentage
 colors_sea = ['royalblue', 'lightseagreen', 'limegreen']
 colors_hot = ['tomato', 'darkorange', 'gold']
 
-
 #--------------------------------------------------------------#
 #                         GRAPHICAL TOOLS                      #
 #--------------------------------------------------------------#
 
-
 def getAxesMinMax(x=None, y=None, percentage=2):
-
     """Automatically adjust min and max limits in plot.
 
     This is a small utility to automatically scale the axes of a plot
     using a default spacing in percentage (pt). The user need only to
     specify which axis a min and max limit should be returned from.
     """
-    
     pt = percentage / 100.
     
     if x is not None:
@@ -85,11 +81,7 @@ def getAxesMinMax(x=None, y=None, percentage=2):
     return axmin, axmax
 
 
-
-
-
 def discretizeColorbar(cbins, cmap="coolwarm"):
-
     """Enforce that colorbar use discrete values.
 
     Parameters
@@ -104,31 +96,20 @@ def discretizeColorbar(cbins, cmap="coolwarm"):
     norm : matplotlib object
         Matplotlib colorbar object used to normalize the colorbar scale.
     """
-        
     # define the colormap
-    
     cmap = plt.get_cmap(cmap)
     
     # Extract all colors from the the choosen colormap
-    
     cmaplist = [cmap(i) for i in range(cmap.N)]
 
     # Create the new map
-    
     cmap = colors.LinearSegmentedColormap.from_list('custom', cmaplist, cmap.N)
 
     # define the bins and normalize
-    
-    norm = colors.BoundaryNorm(cbins, cmap.N)
-
-    return norm
-
-    
-
+    return colors.BoundaryNorm(cbins, cmap.N)
 
 
 def slider(imagePlot, images, Nimg, label="Image number"):
-
     """Enable the usage of a slider to show multiple images.
 
     Parameters
@@ -146,25 +127,18 @@ def slider(imagePlot, images, Nimg, label="Image number"):
     ------
     None
     """
-    
-    # Function to update slider
-    
+    # Function to update slider    
     def update_image(n=0):
         image = images[n]
         imagePlot.set_data(image)
         fig.canvas.draw()
 
     # Show the image
-    
     slider = IntSlider(0, 0, 10, 1, layout=Layout(width='500px'))
     interact(update_image, n=(0,Nimg-1), x=slider)
 
 
-
-
-
 def compass(ax, x, y, size):
-    
     """Add a compass to indicate the north and east directions.
 
     Parameters
@@ -182,12 +156,8 @@ def compass(ax, x, y, size):
                   ha='center', va='center',
                   arrowprops=dict(arrowstyle='<-', shrinkA=0.0, shrinkB=0.0))
 
-
-
-
     
 def moveColorbarExponent(x_offs=0, y_offs=1, dig=0, side='left', omit_last=False):
-
     """Move scientific notation exponent from top to the side.
     
     Additionally, one can set the number of digits after the comma
@@ -1102,29 +1072,19 @@ def drawStarsInSkyAitoff(raStars, decStars, column=None, skymapFile=None, color=
     # Ignore warnings for this specific plot
     import warnings
     warnings.filterwarnings("ignore")
-    
-    # Generate figure object
 
-    fig = plt.subplots(figsize=figsize)
+    # Plot Aitoff projection in Galactic coordinates    
+    fig, ax = plt.subplots(1, 1, figsize=figsize)
     
     # Convert coordinates from ICRS to Galactic using astropy
-    
     gal = SkyCoord(raStars, decStars, frame='icrs', unit=u.deg)
     gal = gal.galactic
 
     # Show title if requested
-
     if title:
-        # Aitoff projection in Galactic coordinates
         plt.title(title, fontsize=fs+2, y=1.02)
 
-    
-    # Plot Aitoff projection in Galactic coordinates
-
-    fig, ax = fig
-
     # Plot Galactic map as background (e.g. Gaia DR3)
-    
     if skymapFile is None:
         skymap = plt.imread(f'{os.getenv("PLATO_PROJECT_HOME")}/docs/figures/gaiaDR3.png')
     else:
@@ -1132,11 +1092,9 @@ def drawStarsInSkyAitoff(raStars, decStars, column=None, skymapFile=None, color=
     ax.imshow(skymap)
     
     # Add the sky projection ontop as transparent layer
-    
     axes = fig.add_subplot(111, projection='aitoff', facecolor='none')
         
     # Plot the targets on the sky (autumn_r, rainbow)
-
     if column is not None:
 
         if column.name in ['ncam', 'ncams']:
@@ -1174,38 +1132,30 @@ def drawStarsInSkyAitoff(raStars, decStars, column=None, skymapFile=None, color=
                          s=ms, zorder=3)
         
     # Change the tick labels so that they are 0->360, rather than -180->+180
-    
     tickLabels = np.array([150, 120, 90, 60, 30, 0, 330, 300, 270, 240, 210])
     tickLabels = np.remainder(tickLabels+360, 360)
     axes.set_xticklabels(tickLabels)
 
     # Change y ticks and remove last to make space for title
-    
     tickLabels = np.array([-75, -60, -45, -30, -15, 0, 15, 30, 45, 60, ''])
     axes.set_yticklabels(tickLabels)
 
     # Change color of x tick labels
-    
     axes.tick_params(axis='x', colors='w')
 
     # Increase x and y tick labels
-    
     axes.xaxis.set_tick_params(labelsize=fs+1)
     axes.yaxis.set_tick_params(labelsize=fs)
 
     # Add axes labels
-    
     axes.set_xlabel(r'Longitude, $l$ [deg]', fontsize=fs)
     axes.set_ylabel(r'Latitude, $b$ [deg]', fontsize=fs)
 
     # Set grid and remore outer ticks (if set by default)
-    
     axes.grid(True, alpha=0.3)
     ax.axis('off')
     plt.draw()
     plt.tight_layout()
-    
-    # That's it
     
     return fig, axes
 
