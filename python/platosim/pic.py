@@ -5046,74 +5046,71 @@ class PIC2201(PIC):
 
 
     
-def load_pic(version='2.2.0.1'):
-    """Load the PIC catalogue into a pandas data frame.
+    def load_pic(self, version='2.2.0.1'):
+        """Load the PIC catalogue into a pandas data frame.
 
-    This only include the most important columns needed to run a
-    simulation with 'platonium'.
-    """
+        This only include the most important columns needed to run a
+        simulation with 'platonium'.
+        """
 
-    # Path to PIC catalogues
-    path = ut.getHomeDir('inputfiles/data_picsim')
-    
-    if version == '2.2.0.1':
-        filename_targets = path / 'LOPS2PICtarget2.2.0.1-t-fg-c-scv.fits'
-        # We use the PIC library to fetch a few columns
-        pic = PIC2201(filename_targets)
-        # The remaining columns are in the original data
-        table = Table.read(filename_targets, format='fits')
-        df = table.to_pandas()
+        # Path to PIC catalogues
+        path = ut.getHomeDir('inputfiles/data_picsim')
 
-
-    # Add Galactic coordinates
-    gal = SkyCoord(df.RAdeg, df.DEdeg, frame='icrs', unit=u.deg).galactic
-
-    # Create data frame
-    dt = pd.DataFrame()
-    dt['PIC']     = df.PICid
-    dt['gaiaDR3'] = df.StarName #pic.get_GDR3idnumber()
-    dt['l']       = gal.l.deg
-    dt['b']       = gal.b.deg
-    dt['ra']      = df.RAdeg
-    dt['dec']     = df.DEdeg
-    dt['pmra']    = df.pmRA
-    dt['pmdec']   = df.pmDE
-    dt['Pmag']    = df.PlatoMagNCAM
-    dt['PBmag']   = df.PlatoMagFCAMb
-    dt['PRmag']   = df.PlatoMagFCAMr
-    dt['M']       = df.Mass
-    dt['R']       = df.Radius
-    dt['Teff']    = df.Teff
-    dt['logg']    = pic.get_logg()
-    dt['ncams']   = df.BOLnCameraObsNCAM_T
-    dt['case']    = df.caseFlag
-    dt['source']  = df.PICmainSourceFlagBOL
-    dt['tPIC']    = df.tPICsourceFlagNCAM_BOL
-    dt['fgPIC']   = df.fgPICsourceFlag
-    dt['cPIC']    = df.cPICsourceFlag
-    dt['scvPIC']  = df.scvPICsourceFlag
-    dt['NSR']     = df.BOLrandomSysNSRNCAM_T
-    # dt.ncams.unique()
-        
-    return dt
+        if version == '2.2.0.1':
+            filename_targets = path / 'LOPS2PICtarget2.2.0.1-t-fg-c-scv.fits'
+            # We use the PIC library to fetch a few columns
+            pic = PIC2201(filename_targets)
+            # The remaining columns are in the original data
+            table = Table.read(filename_targets, format='fits')
+            df = table.to_pandas()
 
 
-def get_GaiaDR3_ID(df, column='StarName'):
-    
-    # here we propose a workaround for HIP 28393 B. As for now, we set it's 
-    # Gaia DR3 number to 0 and hope for the best. Actually, it is funny
-    # because the Hipparcos catalogue has only the A star of the system 
-    # (HIP 28393) with Gaia DR3 4794830231453653888 and a magnitude of ~8.7
-    # while the companion (HD 41004 B) has no Gaia DR3 id, magnitude ~12.3
-    # and is accompanied by a Jupiter-sized planet/brown dwarf (20 MJ)
-    # See Santos et al. 2002 and Zucker et al. 2004.
-    def split_gaia_dr3_id( x):
-        split = x.split(' ')
-        if split[0] == 'Gaia':
-            return split[-1]
-        else:
-            return 0
-        
-    return np.array([split_gaia_dr3_id(x) for x in df[column]], dtype='uint64')
+        # Add Galactic coordinates
+        gal = SkyCoord(df.RAdeg, df.DEdeg, frame='icrs', unit=u.deg).galactic
+
+        # Create data frame
+        dt = pd.DataFrame()
+        dt['PIC']     = df.PICid
+        dt['gaiaDR3'] = df.StarName #pic.get_GDR3idnumber()
+        dt['l']       = gal.l.deg
+        dt['b']       = gal.b.deg
+        dt['ra']      = df.RAdeg
+        dt['dec']     = df.DEdeg
+        dt['pmra']    = df.pmRA
+        dt['pmdec']   = df.pmDE
+        dt['Pmag']    = df.PlatoMagNCAM
+        dt['PBmag']   = df.PlatoMagFCAMb
+        dt['PRmag']   = df.PlatoMagFCAMr
+        dt['M']       = df.Mass
+        dt['R']       = df.Radius
+        dt['Teff']    = df.Teff
+        dt['logg']    = pic.get_logg()
+        dt['ncams']   = df.BOLnCameraObsNCAM_T
+        dt['case']    = df.caseFlag
+        dt['source']  = df.PICmainSourceFlagBOL
+        dt['tPIC']    = df.tPICsourceFlagNCAM_BOL
+        dt['fgPIC']   = df.fgPICsourceFlag
+        dt['cPIC']    = df.cPICsourceFlag
+        dt['scvPIC']  = df.scvPICsourceFlag
+        dt['NSR']     = df.BOLrandomSysNSRNCAM_T
+        # dt.ncams.unique()
+
+        return dt
 
 
+    def get_GaiaDR3_ID(self, df, column='StarName'):
+        # here we propose a workaround for HIP 28393 B. As for now, we set it's 
+        # Gaia DR3 number to 0 and hope for the best. Actually, it is funny
+        # because the Hipparcos catalogue has only the A star of the system 
+        # (HIP 28393) with Gaia DR3 4794830231453653888 and a magnitude of ~8.7
+        # while the companion (HD 41004 B) has no Gaia DR3 id, magnitude ~12.3
+        # and is accompanied by a Jupiter-sized planet/brown dwarf (20 MJ)
+        # See Santos et al. 2002 and Zucker et al. 2004.
+        def split_gaia_dr3_id( x):
+            split = x.split(' ')
+            if split[0] == 'Gaia':
+                return split[-1]
+            else:
+                return 0
+
+        return np.array([split_gaia_dr3_id(x) for x in df[column]], dtype='uint64')
