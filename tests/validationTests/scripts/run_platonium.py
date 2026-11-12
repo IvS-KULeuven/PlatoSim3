@@ -45,7 +45,7 @@ checks = [
     f'--vizier custom --pointing 70 20 13 -v 0',
 ]
 validation('picsim', checks)
-exit()
+
 # VALIDATION TESTS FOR VARSIM
 
 errorcode('module', '\nValidation tests for varsim')
