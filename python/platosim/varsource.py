@@ -2078,7 +2078,7 @@ class Pulsator(object):
         self.df['ampl']  = A_i
         self.df['phase'] = self.rng.uniform(0, 2*np.pi, N)
         self.df = self.df.sort_values('freq').reset_index(drop=True)
-        self.starname = 'MOCKA: beta Cephei (Hey \& Aerts 2024)'
+        self.starname = 'MOCKA: beta Cephei (Hey and Aerts 2024)'
 
         # Return parameters
         return self.df
