@@ -835,11 +835,12 @@ General notes:
         self.outputPrefixCon = self.outputPrefix + '_contaminants.ftr'
 
         # Save either a PlatoSim (ascii) or a PLATOnium (feather) catalogue
-        if self.saveAscii:
-            self.outputFileCat = self.outputDir / f'{self.outputPrefix}.txt'
-        else:
-            self.outputFileTar = self.outputDir / self.outputPrefixTar
-            self.outputFileCon = self.outputDir / self.outputPrefixCon
+        if self.outputDir is not None:
+            if self.saveAscii:
+                self.outputFileCat = self.outputDir / f'{self.outputPrefix}.txt'
+            else:
+                self.outputFileTar = self.outputDir / self.outputPrefixTar
+                self.outputFileCon = self.outputDir / self.outputPrefixCon
 
         
     def querySimbad(self):
@@ -941,6 +942,7 @@ General notes:
 
         # Arguments for GaiaDR3 star query        
         self.field    = args.vizier
+        self.pointing = args.pointing[0]
         self.bright   = args.yale_stars
         self.stellar  = args.gaia_stellar
         self.variable = args.gaia_variable
@@ -971,9 +973,12 @@ General notes:
         self.rGroup = 19.0                       # Max radius to query stars within a group
         self.cGroup = 9.2                        # Diagonal opening angle of groups
         self.aGroup = np.sqrt(self.cGroup**2/2)  # Horizontal/vertical opening angle of group
-        
-        # Get pointing of platform [rad] 
-        self.alpha, self.delta, self.kappa = ut.getPointingField(self.field, unit='rad')
+
+        # Get pointing of platform [rad]
+        if self.field == 'custom':
+            self.alpha, self.delta, self.kappa = np.deg2rad(self.pointing)
+        else:
+            self.alpha, self.delta, self.kappa = ut.getPointingField(self.field, unit='rad')
 
         # Find the camera group pointings [rad]
         raGroups, decGroups = rf.getCameraGroupCoordinates(self.alpha, self.delta, self.kappa)
@@ -1050,6 +1055,7 @@ General notes:
         plt.show()
 
         # PLOT GRID IN EQUATORIAL COORDINATES
+        import platosim.skymap
         fig = plt.figure(figsize=(7,7))
         # Plot the grid points on the sky
         platform = SkyCoord(np.rad2deg(self.alpha), np.rad2deg(self.delta),
@@ -1104,7 +1110,7 @@ General notes:
                 print(f'Adding stellar  columns: {self.stellar}')
                 print(f'Adding variable columns: {self.variable}')
                 print(f'Adding quasar   columns: {self.quasar}')
-                print(f'\nQuery Gaia DR3 for G-magnitudes: {self.mag_min} - {self.mag_max}')
+                print(f'\nQuery Gaia DR3 for Gmag in [{self.mag_min}, {self.mag_max}]')
 
             # Query stars within the FOV of each grid
             for i in tqdm(range(len(self.raGrid)), bar_format=ut.tqdmBar()):
@@ -1339,10 +1345,12 @@ bad_group.add_argument('--simbad',      type=str, metavar='NAME', help='Simbad t
 bad_group.add_argument('--pipe_sample', type=str, metavar='INT',  help='PLATO sample for platonium pipeline processing [P1, P2, P4, P5]')
 bad_group.add_argument('--pipe_field',  type=str, metavar='INT',  help='PLATO fields for platonium pipeline processing [LOPS2, LOPN1]')
 
-viz_group = parser.add_argument_group('VIZIER QUERY (PLATO FOV)')
-viz_group.add_argument('--vizier', type=str,   metavar='FIELD', help='PLATO pointing field')
-viz_group.add_argument('--mag_min', type=float, metavar='MAG',  help='Min magnitude to query (Default: 0 mag)')
-viz_group.add_argument('--mag_max', type=float, metavar='MAG',  help='Max magnitude to query (Default: 15 mag)')
+viz_group = parser.add_argument_group('VIZIER QUERY (PLATO FOOTPRINT)')
+viz_group.add_argument('--vizier',   type=str,   metavar='FIELD', help='PLATO pointing field [LOPS2, LOPN1, custom]')
+viz_group.add_argument('--pointing', type=float, nargs=3, action='append', metavar=('alpha, delta, kappa'),
+                       help='Pointing coordinates [Align with Galactic plane: kappa={S=13.9947, N=-13.9947}]')
+viz_group.add_argument('--mag_min',  type=float, metavar='MAG',  help='Min magnitude to query (Default: 0 mag)')
+viz_group.add_argument('--mag_max',  type=float, metavar='MAG',  help='Max magnitude to query (Default: 15 mag)')
 viz_group.add_argument('--yale_stars',    action='store_true',  help='Flag to add the Yale bright stars catalogue')
 viz_group.add_argument('--gaia_stellar',  action='store_true',  help='Flag to add stellar parameters to catalogue')
 viz_group.add_argument('--gaia_variable', action='store_true',  help='Flag to add variabe parameters to catalogue')
