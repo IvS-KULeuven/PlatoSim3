@@ -942,13 +942,13 @@ General notes:
 
         # Arguments for GaiaDR3 star query        
         self.field    = args.vizier
-        self.pointing = args.pointing[0]
+        self.pointing = args.pointing
         self.bright   = args.yale_stars
         self.stellar  = args.gaia_stellar
         self.variable = args.gaia_variable
         self.quasar   = args.gaia_quasar
         self.fcam     = args.fcam
-        
+
         # Magnitude limits
         if args.mag_min is None:
             self.mag_min = 0
@@ -959,12 +959,6 @@ General notes:
         else:
             self.mag_max = args.mag_max
             
-        # Check if output folder exist
-        if self.outputDir:
-            self.filename = self.outputDir / f'starcat_GaiaDR3_{self.field}'
-        else:
-            errorcode('error', 'Option --vizier needs a output destination!')
-
         # Check for inconsitent query
         if self.bright and self.stellar:
             errorcode('error', 'Flags "yale_stars" and "gaia_astro" cannot be parsed at once!')
@@ -975,8 +969,8 @@ General notes:
         self.aGroup = np.sqrt(self.cGroup**2/2)  # Horizontal/vertical opening angle of group
 
         # Get pointing of platform [rad]
-        if self.field == 'custom':
-            self.alpha, self.delta, self.kappa = np.deg2rad(self.pointing)
+        if self.pointing is not None:
+            self.alpha, self.delta, self.kappa = np.deg2rad(self.pointing[0])
         else:
             self.alpha, self.delta, self.kappa = ut.getPointingField(self.field, unit='rad')
 
@@ -1095,11 +1089,19 @@ General notes:
         Authors: Juan Cabrera & Nicholas Jannsen
         https://www.cosmos.esa.int/web/gaia-users/archive/programmatic-access
         """
-        self.flag_combine = True
+        # Check if output folder exist
+        if self.outputDir:
+            self.filename = self.outputDir / f'starcat_GaiaDR3_{self.field}'
+        else:
+            if self.verbose > 0:
+                errorcode('error', 'Option --vizier needs a output destination!')
+            else:
+                exit()
+        
+        # QUERY CATALOGUE
+
         # Load module here to allow offline usage of --pic
         import platosim.starquery as sq
-
-        # QUERY CATALOGUE
         
         # Check if catalogue already exist
         starcat = Path(self.outputDir) / f'starcat_GaiaDR3_{self.field}_group1.ftr'
@@ -1123,7 +1125,7 @@ General notes:
                 # Concatenate catalogue
                 if i == 0: df = df0
                 else:      df = pd.concat([df, df0])
-
+                print(df0)
             # Remove duplicate stars (from overlapping grid)
             df = df.drop_duplicates(subset=['source_gaia_dr3'])
             if self.verbose > 1:
@@ -1177,6 +1179,7 @@ General notes:
         # CREATE FINAL CATALOGUE
 
         # Run PLATOnium simulations to create final catalogue
+        self.flag_combine = True
         if self.flag_combine:
             if self.verbose > 1:
                 print(f'\nRunning PLATOnium to find stars within the focal plane')
@@ -1347,7 +1350,7 @@ bad_group.add_argument('--pipe_field',  type=str, metavar='INT',  help='PLATO fi
 
 viz_group = parser.add_argument_group('VIZIER QUERY (PLATO FOOTPRINT)')
 viz_group.add_argument('--vizier',   type=str,   metavar='FIELD', help='PLATO pointing field [LOPS2, LOPN1, custom]')
-viz_group.add_argument('--pointing', type=float, nargs=3, action='append', metavar=('alpha, delta, kappa'),
+viz_group.add_argument('--pointing', type=float, nargs=3, action='append', metavar=('alpha', 'delta', 'kappa'),
                        help='Pointing coordinates [Align with Galactic plane: kappa={S=13.9947, N=-13.9947}]')
 viz_group.add_argument('--mag_min',  type=float, metavar='MAG',  help='Min magnitude to query (Default: 0 mag)')
 viz_group.add_argument('--mag_max',  type=float, metavar='MAG',  help='Max magnitude to query (Default: 15 mag)')

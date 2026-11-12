@@ -8,7 +8,7 @@ from platosim.utilities import errorcode
 #             TEST HARNESS FOR PLATONIUM TOOLKIT               #
 #--------------------------------------------------------------#
 
-errorcode('software', '\nTEST HARENESS FOR THE PLATONIUM TOOLKIT')
+errorcode('software', '\nTEST HARNESS FOR THE PLATONIUM TOOLKIT')
 
 #os.system('source $PLATO_PROJECT_HOME/.venv/bin/activate')
 project = 'validation'
@@ -40,11 +40,12 @@ checks = [
     f'--pic 100 P1 LOPS2 --spec G --lum V --mag 9.5-11.2 -o {idir} -v 0',
     f'--pic 100 P5 LOPN1 --release PIC200 --dist 30 --dmag 8 --project {project} -v 0',
     #f'--pic all all LOPS2 --incat {idir}/starcat**.ftr --project {project} -v 0',
-    #f'--simbad Mizar --project {project} -v 0',
-    #f'--vizier LOPN1 --project {project} -v 0',
+    f'--simbad Mizar --project {project} -v 0',
+    f'--vizier LOPN1 -v 0',
+    f'--vizier custom --pointing 70 20 13 -v 0',
 ]
 validation('picsim', checks)
-
+exit()
 # VALIDATION TESTS FOR VARSIM
 
 errorcode('module', '\nValidation tests for varsim')
