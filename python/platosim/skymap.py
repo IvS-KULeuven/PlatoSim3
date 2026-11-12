@@ -302,10 +302,14 @@ def wrapped_angle_deg(a):
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
-#
+
+import warnings
+from astropy.utils.exceptions import AstropyDeprecationWarning
+warnings.simplefilter('ignore', category=AstropyDeprecationWarning)
+
 import astropy_healpix as ah
 import numpy as np
-from reproject.healpix.utils import parse_coord_system
+from reproject.healpix.utils import parse_coord_system  # TODO deprecation warning!
 from reproject.utils import parse_output_projection
 
 #from ..healpix_tree import HEALPIX_MACHINE_NSIDE, HEALPIX_MACHINE_ORDER
