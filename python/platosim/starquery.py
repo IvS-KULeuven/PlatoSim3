@@ -35,9 +35,9 @@ from prettytable import PrettyTable
 from scipy.ndimage import median_filter
 
 # PLATOnium extra
-from astroquery.simbad   import Simbad
-from astroquery.mast     import Catalogs
-from astroquery.gaia     import Gaia
+from astroquery.simbad import Simbad
+from astroquery.mast   import Catalogs
+from astroquery.gaia   import Gaia
 
 # PlatoSim functions
 import platosim.utilities as ut
