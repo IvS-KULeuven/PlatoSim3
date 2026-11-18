@@ -18,38 +18,32 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 # PLATOnium standard
-from tqdm import tqdm
-from joblib import Parallel, delayed, parallel_config
+from pqdm.processes import pqdm 
 
 # PlatoSim imports
 import platosim.utilities as ut
 from platosim.utilities import errorcode
-
+from platosim.slurm import getParamFile
 
 #==============================================================#
 #                   HIGH PERFORMANCE COMPUTING                 #
 #==============================================================#
 
-
 class HPC(object):
-
     """Class for parallisation of PLATOnium functions.
     """
-    
     def __init__(self, project, cpus=6, backend='threading'):
-
-         # PATHS AND INPUT
 
         # Global variables
         self.cpus    = cpus
         self.backend = backend
-        self.project = project
-        
+        self.project = project        
+
         # Absolute pwd path
         self.path = Path(__file__).parent.resolve()
         self.idir = self.path.joinpath(os.getenv('PLATO_PROJECT_HOME'), 'inputfiles')
         self.pdir = self.path.joinpath(os.getenv('PLATO_WORKDIR'), project)
-        self.vardir = self.pdir / 'varsource'
+        self.vdir = self.pdir / 'varsource'
 
         # Software
         simpath = os.getenv('PLATO_PROJECT_HOME') + '/python/platosim/platonium/'
@@ -57,120 +51,97 @@ class HPC(object):
         self.PLATONIUM = simpath + 'platonium.py'
 
 
-
-
-        
-    def run(self, script, param_file=False, odir=False, vdir=False,
-            sim_range=False, kwargs=None):
-
-        """Function to run the parallelisation.
-        """
-
-        # Output folder
-        if not odir:
-            self.odir = self.pdir / 'output'
-        else:
-            self.odir = odir
-            
-        # Parse additional arguments
-        self.kwargs = kwargs
-            
-        # Parsing of parameters
-        if param_file:
-            param_file = self.pdir / 'input' / param_file 
-            params = pd.read_csv(param_file).to_numpy()
-            N, M = params.shape
-            sim_range = range(N)
-        elif sim_range:
-            sim_range = range(sim_range[0]-1, sim_range[1])
-        else:
-            errorcode('error', 'Use either "param_file" or "sim_range"!')
-
-        # Configure parallel computing
-        
-        with parallel_config(backend=self.backend, n_jobs=self.cpus):
-
-            # RUN PLATONIUM
-            
-            if script == 'platonium':
-                Parallel()(delayed(self.run_platonium)(i, N, M, params)
-                           for i in tqdm(sim_range, bar_format=ut.tqdmBar()))
-
-            # RUN VARSIM
-                
-            if script == 'varsim' and self.project == 'mocka':
-                Parallel()(delayed(self.run_varsim_mocka)(i)
-                           for i in tqdm(sim_range, bar_format=ut.tqdmBar()))
-
-            elif script == 'varsim' and self.project == 'cs-smbhb':
-                Parallel()(delayed(self.run_varsim_smbhb)(i)
-                           for i in tqdm(sim_range, bar_format=ut.tqdmBar()))                
-
-            elif script == 'varsim':
-                Parallel()(delayed(self.run_varsim)(i, N, params[i])
-                           for i in tqdm(sim_range, bar_format=ut.tqdmBar()))
-
-            
-    #--------------------------------------------------------------#
-    #                        HPC FOR PLATONIUM                     #
-    #--------------------------------------------------------------#
-
-    
-    def run_platonium(self, i, N, M, params):
-
-        """Function to run the PLATOnium in parallel.
-        """
-        
-        S = int(params[i,0])
-        G = int(params[i,1])
-        C = int(params[i,2])
-        Q = int(params[i,3])
-        starID = f'{S}'.zfill(9)
-
-        # Testing MOCKA locally
-        #varfile = self.vardir / f'{starID}' / f'varsource_001.txt'
-        #vararg = f'--varfile {varfile}'
-        
-        # Parse arguments
-        # if vdir:
-        #     starID9 = f'{S}'.zfill(9)
-        #     varfile = self.vardir / f'varsource_{starID}.txt'
-        #     varlist = self.vardir / f'{starID}' / f'varSourceList.txt'
-        #     if varfile.is_file():
-        #         vararg = f'--varfile {varfile}'
-        #     elif varlist.is_file():
-        #         vararg = f'--varlist {varlist}'
-        
-        # Run PlatoSim simulation
-        os.system(f'{self.PLATONIUM} {S} {G} {C} {Q} --project {self.project} ' +
-                  f'-o {self.odir} {self.kwargs} -v 0 -w')
-
-
-
-
-
     #--------------------------------------------------------------#
     #                         HPC FOR VARSIM                       #
     #--------------------------------------------------------------#                
 
-
-    def run_varsim_smbhb(self, i):
-
+    def call_varsim(self, i):
         """Function to run the parallelisation.
         """
+        # Select row in df
+        df = self.df.iloc[i]
+        # Command parameters
+        args = f'--star_params {df.M} {df.R} {df.Teff} {df.logg} {df.MH}'
+        if self.use_planet:
+            args += f' --planet_params {self.t0} {self.Pp} {self.ep} {self.ip} {self.wp} {self.Rp} {self.Mp}'
+            if self.use_moon:
+                args += f' --moon_params {self.tau} {self.Pm} {self.em} {self.im} {self.wm} {self.Wm} {self.Rm} {self.Mm}'
+        # Filename
+        source_id = f'{i+1}'.zfill(9)
+        args += f' -o {self.vdir}/varsource_{source_id}.txt'
+        # Run simulation
+        args = f'{self.VARSIM} {args} {self.kwargs}'
+        os.system(args)
 
-        starID = f'{i+1}'.zfill(9)
-        ofile  = f'{self.odir}/varsource_{starID}.txt'
-        os.system(f'{self.VARSIM} --binary SMBH --quarter 1-8 -o {ofile} -v 0')
         
+    def run_varsim(self, df, vdir=False, sim_range=False, use_planet=False, use_moon=False, kwargs=''):
+        """Function to parallelize varsim.
+        """
+        # Make global parameters
+        self.df = df
+        self.use_planet = use_planet
+        self.use_moon = use_moon
+        self.kwargs = kwargs
+        # Try to create folder
+        if vdir: self.odir = vdir
+        self.vdir.mkdir(parents=True, exist_ok=True)
+        # Number of sims
+        if sim_range:
+            sim_range = range(sim_range[0]-1, sim_range[1])
+        else:
+            sim_range = range(df.shape[0])
+        # Sanity check columns
+        message = 'Check if columns are missing or mispelled..'
+        cols = ['M', 'R', 'Teff', 'logg', 'MH']
+        if not set(cols).issubset(df.columns):
+            errorcode('error', f'Cannot find columns: {cols}. {message}')
+        if use_planet:
+            if not set(['t0', 'Pp', 'ep', 'ip', 'wp', 'Rp', 'Mp']).issubset(df.columns):
+                errorcode('error', f'Cannot find columns: {cols}. {message}')
+            if use_moon:
+                cols = ['tau', 'Pm', 'em', 'im', 'wm', 'Wm', 'Rm', 'Mm']
+                if not set(cols).issubset(df.columns):
+                    errorcode('error', f'Cannot find columns: {cols}. {message}')
+        # Setup and run simulations
+        pqdm(sim_range, self.call_varsim, n_jobs=self.cpus)
+
+    #--------------------------------------------------------------#
+    #                      HPC FOR PLATONIUM                       #
+    #--------------------------------------------------------------#                
+
+    def get_job_data(self, df, groups=range(1,5), cameras=range(1,7), quarters=range(1,9)):
+        """Create a job data file for platonium.
+        Note that to request F-CAMs use: groups=range(5,7), cameras=(1,3)
+        """
+        ids = range(1, df.shape[0]+1)
+        # Save file to project input folder
+        ofile = self.pdir / 'input' / 'data_hpc.csv'
+        getParamFile(ids, groups, cameras, quarters, ofile=ofile)
+        # Read file and return df
+        return pd.read_csv(ofile)
 
 
-
-
-    def run_varsim_mocka(self, i):
-
+    def call_platonium(self, i):
         """Function to run the parallelisation.
         """
+        # Select row in df
+        df = self.df.iloc[i]
+        # Command parameters
+        args = f'{df.id} {df.group} {df.camera} {df.quarter}'        
+        # Include varsource
+        if self.varfile:
+            source_id = f'{df.id}'.zfill(9)
+            args += f' --varfile {self.vdir}/varsource_{source_id}.txt'
+        # Run simulation
+        os.system(f'{self.PLATONIUM} {args} {self.kwargs} --project {self.pdir}')
+
         
-        os.system(f'{self.VARSIM} --mocka {self.project} gDor {i+1} no {self.odir} ' +
-                  '--quarter 1-8 -v 0')
+    def run_platonium(self, df, varfile=False, kwargs=''):
+        """Function to parallelize varsim.
+        """
+        # Make global parameters
+        self.df = df
+        self.varfile = varfile
+        self.kwargs = kwargs
+        # Run simulations
+        pqdm(range(df.shape[0]), self.call_platonium, n_jobs=self.cpus)
