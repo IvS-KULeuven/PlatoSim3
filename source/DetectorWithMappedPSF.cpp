@@ -48,6 +48,11 @@ DetectorWithMappedPSF::DetectorWithMappedPSF(ConfigurationParameters &configPara
 
     configure(configParam);
 
+    // The inverse of the mapped field distortion is a slow search: keep the undistorted
+    // coordinates of the pixels of the stars along the subfield columns.
+
+    cacheColumnStarCoordinates = true;
+
     // Create the groups in the HDF5 file where the different maps (i.e. pixel map,
     // bias register map, smearing map, etc.) will be saved. This needs to be done
     // BEFORE other methods write arrays to HDF5.

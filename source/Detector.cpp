@@ -2590,14 +2590,20 @@ void Detector::resetColumnStarMap()
  *         the subfield and whose centre is in the rows that are not exposed, or outside the FOV (if the
  *         relative transmissivity is included), because their light does not reach the CCD.
  *
- * \param xFP:  X-coordinate of the star in the focal plane, in the FP reference frame [mm]
- * \param yFP:  Y-coordinate of the star in the focal plane, in the FP reference frame [mm]
- * \param flux: Flux of the star during the exposure [photons]
+ *         The stars close to the subfield are put on columnStarMap in [photons]: their throughput is
+ *         applied per pixel, afterwards, by applyThroughputToColumnStars(). For the other stars, only the
+ *         flux per column is kept, so their throughput is applied here, at the position of the star.
+ *
+ * \param xFP:            X-coordinate of the star in the focal plane, in the FP reference frame [mm]
+ * \param yFP:            Y-coordinate of the star in the focal plane, in the FP reference frame [mm]
+ * \param xFPundistorted: Same, before the field distortion [mm]
+ * \param yFPundistorted: Same, before the field distortion [mm]
+ * \param flux:           Flux of the star during the exposure [photons]
  *
  * \return True if the star was added, false otherwise.
  */
 
-bool Detector::addColumnStar(double xFP, double yFP, double flux)
+bool Detector::addColumnStar(double xFP, double yFP, double xFPundistorted, double yFPundistorted, double flux)
 {
     double row, column;
     tie(row, column) = focalPlaneToPixelCoordinates(xFP, yFP);        // CCD pixel coordinates
@@ -2625,8 +2631,62 @@ bool Detector::addColumnStar(double xFP, double yFP, double flux)
     if (includeRelativeTransmissivity && (camera.getGnomonicRadialDistanceFromOpticalAxis(xFP, yFP) > radiusFOV))
         return false;
 
-    addStarToColumnProfile(xFP, yFP, row, column, flux);
+    // Throughput at the position of the star [photons -> e-]
+
+    addStarToColumnProfile(xFP, yFP, row, column, flux * getThroughputEfficiency(xFPundistorted, yFPundistorted));
     return true;
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Apply the throughput efficiency to the stars along the columns of the subfield on columnStarMap,
+ *         after they were all added for the current exposure: [photons -> e-]. Each pixel gets the
+ *         throughput of a subfield pixel at the same position (see getThroughputEfficiency()).
+ *         The undistorted coordinates of the pixels are kept if cacheColumnStarCoordinates is set.
+ */
+
+void Detector::applyThroughputToColumnStars()
+{
+    if (columnStarMap.n_elem == 0)
+        return;
+
+    // Undistorted focal-plane coordinates of the pixels
+
+    const bool recompute = !cacheColumnStarCoordinates || (columnStarCoordinatesFirstRow != columnStarMapFirstRow)
+                           || (columnStarUndistortedX.n_rows != columnStarMap.n_rows) || (columnStarUndistortedX.n_cols != columnStarMap.n_cols);
+
+    if (recompute)
+    {
+        columnStarUndistortedX.set_size(columnStarMap.n_rows, columnStarMap.n_cols);
+        columnStarUndistortedY.set_size(columnStarMap.n_rows, columnStarMap.n_cols);
+
+        for (unsigned int mapRow = 0; mapRow < columnStarMap.n_rows; mapRow++)
+        {
+            for (unsigned int column = 0; column < columnStarMap.n_cols; column++)
+            {
+                tie(columnStarUndistortedX(mapRow, column), columnStarUndistortedY(mapRow, column))
+                    = pixelToUndistortedFocalPlaneCoordinates(columnStarMapFirstRow + (int)mapRow, column + subFieldZeroPointColumn);
+            }
+        }
+
+        columnStarCoordinatesFirstRow = columnStarMapFirstRow;
+    }
+
+    // Throughput of each pixel [photons -> e-]
+
+    for (unsigned int mapRow = 0; mapRow < columnStarMap.n_rows; mapRow++)
+    {
+        for (unsigned int column = 0; column < columnStarMap.n_cols; column++)
+        {
+            columnStarMap(mapRow, column) *= static_cast<float>(getThroughputEfficiency(columnStarUndistortedX(mapRow, column),
+                                                                                        columnStarUndistortedY(mapRow, column)));
+        }
+    }
 }
 
 
@@ -2641,7 +2701,7 @@ bool Detector::addColumnStar(double xFP, double yFP, double flux)
  *         exposed count. The rows of the subfield itself are left out, because their flux is already in
  *         the pixel map.
  *
- * \return Flux per subfield column [photons]
+ * \return Flux per subfield column [e-]
  */
 
 arma::Row<float> Detector::getColumnStarFluxOutsideSubfield()
@@ -2839,7 +2899,6 @@ void Detector::applyShort2013CTImodel(string map)
         const bool addColumnStars = includesColumnStarsForCTI() && (columnStarMap.n_rows > 0)
                                     && (columnStarMapFirstRow <= (int)firstBufferRow)
                                     && (columnStarMapFirstRow + (int)columnStarMap.n_rows >= (int)subFieldZeroPointRow);
-        const float meanThroughputEfficiency = static_cast<float>(getMeanThroughputEfficiency());
 
         numberOfOccupiedTraps->zeros();
 
@@ -2850,7 +2909,7 @@ void Detector::applyShort2013CTImodel(string map)
 
             if (addColumnStars && (ccdRow >= firstRowExposed))
             {
-                charge += columnStarMap.row(ccdRow - columnStarMapFirstRow) * meanThroughputEfficiency;
+                charge += columnStarMap.row(ccdRow - columnStarMapFirstRow);   // [e-]
                 charge = arma::clamp(charge, 0.0f, static_cast<float>(fullWellSaturationLimit));
             }
 
@@ -3070,7 +3129,7 @@ void Detector::applyOpenShutterSmearing(float exposureTime)
 
     if (includesColumnStarsForSmearing() && (columnStarFluxPerColumn.n_elem == numColumnsPixelMap))
     {
-        openShutterSmearing += getColumnStarFluxOutsideSubfield() * static_cast<float>(getMeanThroughputEfficiency());   // [e-]
+        openShutterSmearing += getColumnStarFluxOutsideSubfield();   // [e-]
     }
 
     // Fast camera: lower half of the CCD is shielded off -> no contribution to open-shutter smearing here
