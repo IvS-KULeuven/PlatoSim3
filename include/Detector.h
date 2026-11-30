@@ -99,6 +99,7 @@ class Detector: public HDF5Writer
         vector<tuple<double, double, double, double, double, double>> getFocalPlaneCoordinatesOfColumnStripSegments();
         void resetColumnStarMap();
         bool addColumnStar(double xFP, double yFP, double flux);
+        double getThroughputEfficiency(double xFPmmUndistorted, double yFPmmUndistorted);
         pair<double, double> pixelToUndistortedFocalPlaneCoordinates(double row, double column);
         bool isInSubfield(double xFPmm, double yFPmm);
         bool constantSkyBackground;
