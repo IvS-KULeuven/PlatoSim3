@@ -1291,6 +1291,50 @@ void Detector::applyThroughputEfficiency()
 
 
 /**
+ * \brief: Apply the inverse of the field distortion: distorted -> undistorted focal-plane coordinates,
+ *         if the field distortion is included. DetectorWithMappedPSF overrides this with the inverse of
+ *         its mapped distortion.
+ *
+ * \param xFPmm: Focal-plane x-coordinate, distorted on input and undistorted on output [mm]
+ * \param yFPmm: Focal-plane y-coordinate, distorted on input and undistorted on output [mm]
+ */
+
+void Detector::applyInverseDistortion(double &xFPmm, double &yFPmm)
+{
+    if (includeFieldDistortion)
+        tie(xFPmm, yFPmm) = camera.distortedToUndistortedFocalPlaneCoordinates(xFPmm, yFPmm);
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return the undistorted focal-plane coordinates of a CCD pixel.
+ *
+ * \param row:    CCD row [pixels]
+ * \param column: CCD column [pixels]
+ *
+ * \return Undistorted focal-plane coordinates (x, y) [mm]
+ */
+
+pair<double, double> Detector::pixelToUndistortedFocalPlaneCoordinates(double row, double column)
+{
+    double xFPmm, yFPmm;
+    tie(xFPmm, yFPmm) = pixelToFocalPlaneCoordinates(row, column);
+    applyInverseDistortion(xFPmm, yFPmm);
+    return make_pair(xFPmm, yFPmm);
+}
+
+
+
+
+
+
+
+/**
  *\brief Adds the dark signal to the pixel map.  This follows a normal distribution,
  *       centered around the dark current and with the DSNU (percentage of the dark signal)
  *       as standard deviation.  The noise of the simulated dark signal is of the order
