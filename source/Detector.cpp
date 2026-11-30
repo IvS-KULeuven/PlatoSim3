@@ -978,15 +978,6 @@ void Detector::generateThroughputMap()
 
     double xFPmmDistorted, yFPmmDistorted;             // Distorted focal plan coordinates   [mm]
     double xFPmmUndistorted, yFPmmUndistorted;         // Undistorted focal plan coordinates [mm]
-    double angle;                                      // Gnomonic radial distance from the optical axis [rad]
-    double relativeTransmissivityVariation;
-
-
-//    const double refAnglePolarizationRadians = deg2rad(refAnglePolarization);       // Reference angle for the polarisation efficiency [radians]
-//    const double acosPolarizationEfficiency = acos(polarizationEfficiency);
-
-//    const double refAngleQuantumEfficiencyRadians = deg2rad(refAngleQE);     // Reference angle for the quantum efficiency [radians]
-//    const double acosQuantumEfficiency = acos(relativeRefEfficiencyQE);        // Relative efficiency due to the angle dependency of the QE at the reference angle
 
     if (includeRelativeTransmissivity || includePolarization || includeQuantumEfficiency)
     {
@@ -1011,65 +1002,92 @@ void Detector::generateThroughputMap()
                     yFPmmUndistorted = yFPmmDistorted;
                 }
 
-                // Angular distance [radians] of the pixel from the optical axis
+                throughputMap(row, column) = getThroughputEfficiency(xFPmmUndistorted, yFPmmUndistorted);
 
-                angle = camera.getGnomonicRadialDistanceFromOpticalAxis(xFPmmUndistorted, yFPmmUndistorted);  // [radians]
+                // Pixels outside the FOV are not exposed (mechanical vignetting)
 
-                if (includeRelativeTransmissivity)
+                if (includeRelativeTransmissivity && includeOpenShutterSmearing
+                    && (camera.getGnomonicRadialDistanceFromOpticalAxis(xFPmmUndistorted, yFPmmUndistorted) >= radiusFOV))
                 {
-                    if (angle >= radiusFOV)
-                    {
-                        throughputMap(row, column) = 0.0;
-
-                        if (includeOpenShutterSmearing)
-                            mechanicalVignettingMask(row, column) = 0;
-                    }
-
-                    else
-                    {
-                        angle = rad2deg(angle); // [degrees]
-                        relativeTransmissivityVariation = (  relTransmissivityCoefVector[0] * pow(angle, 2)
-                                                           + relTransmissivityCoefVector[1] * pow(angle, 4)
-                                                           + relTransmissivityCoefVector[2] * pow(angle, 6)) / 100.;
-
-                        throughputMap(row, column) *= (1 - relativeTransmissivityVariation);
-                    }
+                    mechanicalVignettingMask(row, column) = 0;
                 }
-
-                // Polarisation (Eq. 4-11 in PLATO-DLR-PL-RP-001)
-
-                // NOTE: the polarization is angle dependent, but since no info on this dependency is currently available,
-                //       we assume fow now it is fixed over the entire FOV.
-
-                if (includePolarization)
-                    throughputMap(row, column) *= expectedValuePolarization; //cos(angle / refAnglePolarizationRadians * acosPolarizationEfficiency);
-
-                // Quantum efficiency (Eq. 4-12 in PLATO-DLR-PL-RP-001)
-                // Pixel units before: [photons]
-                // Pixel units after: [electrons]
-
-                // NOTE: the QE is angle dependent, but since no info on this dependency is currently available,
-                //       we assume for now it is fixed over the entire FOV.
-
-                if (includeQuantumEfficiency)
-                    throughputMap(row, column) *= meanQE * meanAngleDependencyQE; //(meanQE * cos(angle / refAngleQuantumEfficiencyRadians * acosQuantumEfficiency));
             }
         }
     }
+    else
+    {
+        // Only the contamination, which is the same over the entire FOV
 
-    // Particulate contamination (Sect. 4.2.4.3 in PLATO-DLR-PL-RP-001)
+        if (includeParticulateContamination)
+            throughputMap *= particulateContaminationEfficiency;
+
+        if (includeMolecularContamination)
+            throughputMap *= molecularContaminationEfficiency;
+    }
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return the throughput efficiency at the given (undistorted) focal-plane position: the relative
+ *         transmissivity (vignetting) at its angular distance from the optical axis, the polarisation, the
+ *         quantum efficiency, and the particulate and molecular contamination, for those effects that are
+ *         switched on. This is the value of the throughput map (see generateThroughputMap()) for a pixel at
+ *         this position.
+ *
+ * \param xFPmmUndistorted: Undistorted focal-plane x-coordinate [mm]
+ * \param yFPmmUndistorted: Undistorted focal-plane y-coordinate [mm]
+ *
+ * \return Throughput efficiency [e- / photon], 0 outside the FOV (if the relative transmissivity is included)
+ */
+
+double Detector::getThroughputEfficiency(double xFPmmUndistorted, double yFPmmUndistorted)
+{
+    double efficiency = 1.0;
+
+    if (includeRelativeTransmissivity)
+    {
+        // Angular distance [radians] of the position from the optical axis
+
+        double angle = camera.getGnomonicRadialDistanceFromOpticalAxis(xFPmmUndistorted, yFPmmUndistorted);
+
+        if (angle >= radiusFOV)
+            return 0.0;
+
+        angle = rad2deg(angle);   // [degrees]
+        const double relativeTransmissivityVariation = (  relTransmissivityCoefVector[0] * pow(angle, 2)
+                                                        + relTransmissivityCoefVector[1] * pow(angle, 4)
+                                                        + relTransmissivityCoefVector[2] * pow(angle, 6)) / 100.;
+        efficiency *= (1 - relativeTransmissivityVariation);
+    }
+
+    // Polarisation (Eq. 4-11 in PLATO-DLR-PL-RP-001)
+    // NOTE: the polarization is angle dependent, but since no info on this dependency is currently available,
+    //       we assume fow now it is fixed over the entire FOV.
+
+    if (includePolarization)
+        efficiency *= expectedValuePolarization;
+
+    // Quantum efficiency (Eq. 4-12 in PLATO-DLR-PL-RP-001): [photons] -> [electrons]
+    // NOTE: the QE is angle dependent, but since no info on this dependency is currently available,
+    //       we assume for now it is fixed over the entire FOV.
+
+    if (includeQuantumEfficiency)
+        efficiency *= meanQE * meanAngleDependencyQE;
+
+    // Particulate (Sect. 4.2.4.3) and molecular (Sect. 4.2.4.4) contamination in PLATO-DLR-PL-RP-001
 
     if (includeParticulateContamination)
-    {
-        throughputMap *= particulateContaminationEfficiency;
-    }
-
-    // Molecular contamination (Sect. 4.2.4.4 in PLATO-DLR-PL-RP-001)
+        efficiency *= particulateContaminationEfficiency;
 
     if (includeMolecularContamination)
-    {
-        throughputMap *= molecularContaminationEfficiency;
-    }
+        efficiency *= molecularContaminationEfficiency;
+
+    return efficiency;
 }
 
 
@@ -1285,6 +1303,50 @@ void Detector::applyThroughputEfficiency()
     pixelMap = pixelMap % throughputMap;
 
 }
+
+
+
+
+
+/**
+ * \brief: Apply the inverse of the field distortion: distorted -> undistorted focal-plane coordinates,
+ *         if the field distortion is included. DetectorWithMappedPSF overrides this with the inverse of
+ *         its mapped distortion.
+ *
+ * \param xFPmm: Focal-plane x-coordinate, distorted on input and undistorted on output [mm]
+ * \param yFPmm: Focal-plane y-coordinate, distorted on input and undistorted on output [mm]
+ */
+
+void Detector::applyInverseDistortion(double &xFPmm, double &yFPmm)
+{
+    if (includeFieldDistortion)
+        tie(xFPmm, yFPmm) = camera.distortedToUndistortedFocalPlaneCoordinates(xFPmm, yFPmm);
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return the undistorted focal-plane coordinates of a CCD pixel.
+ *
+ * \param row:    CCD row [pixels]
+ * \param column: CCD column [pixels]
+ *
+ * \return Undistorted focal-plane coordinates (x, y) [mm]
+ */
+
+pair<double, double> Detector::pixelToUndistortedFocalPlaneCoordinates(double row, double column)
+{
+    double xFPmm, yFPmm;
+    tie(xFPmm, yFPmm) = pixelToFocalPlaneCoordinates(row, column);
+    applyInverseDistortion(xFPmm, yFPmm);
+    return make_pair(xFPmm, yFPmm);
+}
+
+
 
 
 
@@ -2528,14 +2590,20 @@ void Detector::resetColumnStarMap()
  *         the subfield and whose centre is in the rows that are not exposed, or outside the FOV (if the
  *         relative transmissivity is included), because their light does not reach the CCD.
  *
- * \param xFP:  X-coordinate of the star in the focal plane, in the FP reference frame [mm]
- * \param yFP:  Y-coordinate of the star in the focal plane, in the FP reference frame [mm]
- * \param flux: Flux of the star during the exposure [photons]
+ *         The stars close to the subfield are put on columnStarMap in [photons]: their throughput is
+ *         applied per pixel, afterwards, by applyThroughputToColumnStars(). For the other stars, only the
+ *         flux per column is kept, so their throughput is applied here, at the position of the star.
+ *
+ * \param xFP:            X-coordinate of the star in the focal plane, in the FP reference frame [mm]
+ * \param yFP:            Y-coordinate of the star in the focal plane, in the FP reference frame [mm]
+ * \param xFPundistorted: Same, before the field distortion [mm]
+ * \param yFPundistorted: Same, before the field distortion [mm]
+ * \param flux:           Flux of the star during the exposure [photons]
  *
  * \return True if the star was added, false otherwise.
  */
 
-bool Detector::addColumnStar(double xFP, double yFP, double flux)
+bool Detector::addColumnStar(double xFP, double yFP, double xFPundistorted, double yFPundistorted, double flux)
 {
     double row, column;
     tie(row, column) = focalPlaneToPixelCoordinates(xFP, yFP);        // CCD pixel coordinates
@@ -2563,8 +2631,62 @@ bool Detector::addColumnStar(double xFP, double yFP, double flux)
     if (includeRelativeTransmissivity && (camera.getGnomonicRadialDistanceFromOpticalAxis(xFP, yFP) > radiusFOV))
         return false;
 
-    addStarToColumnProfile(xFP, yFP, row, column, flux);
+    // Throughput at the position of the star [photons -> e-]
+
+    addStarToColumnProfile(xFP, yFP, row, column, flux * getThroughputEfficiency(xFPundistorted, yFPundistorted));
     return true;
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Apply the throughput efficiency to the stars along the columns of the subfield on columnStarMap,
+ *         after they were all added for the current exposure: [photons -> e-]. Each pixel gets the
+ *         throughput of a subfield pixel at the same position (see getThroughputEfficiency()).
+ *         The undistorted coordinates of the pixels are kept if cacheColumnStarCoordinates is set.
+ */
+
+void Detector::applyThroughputToColumnStars()
+{
+    if (columnStarMap.n_elem == 0)
+        return;
+
+    // Undistorted focal-plane coordinates of the pixels
+
+    const bool recompute = !cacheColumnStarCoordinates || (columnStarCoordinatesFirstRow != columnStarMapFirstRow)
+                           || (columnStarUndistortedX.n_rows != columnStarMap.n_rows) || (columnStarUndistortedX.n_cols != columnStarMap.n_cols);
+
+    if (recompute)
+    {
+        columnStarUndistortedX.set_size(columnStarMap.n_rows, columnStarMap.n_cols);
+        columnStarUndistortedY.set_size(columnStarMap.n_rows, columnStarMap.n_cols);
+
+        for (unsigned int mapRow = 0; mapRow < columnStarMap.n_rows; mapRow++)
+        {
+            for (unsigned int column = 0; column < columnStarMap.n_cols; column++)
+            {
+                tie(columnStarUndistortedX(mapRow, column), columnStarUndistortedY(mapRow, column))
+                    = pixelToUndistortedFocalPlaneCoordinates(columnStarMapFirstRow + (int)mapRow, column + subFieldZeroPointColumn);
+            }
+        }
+
+        columnStarCoordinatesFirstRow = columnStarMapFirstRow;
+    }
+
+    // Throughput of each pixel [photons -> e-]
+
+    for (unsigned int mapRow = 0; mapRow < columnStarMap.n_rows; mapRow++)
+    {
+        for (unsigned int column = 0; column < columnStarMap.n_cols; column++)
+        {
+            columnStarMap(mapRow, column) *= static_cast<float>(getThroughputEfficiency(columnStarUndistortedX(mapRow, column),
+                                                                                        columnStarUndistortedY(mapRow, column)));
+        }
+    }
 }
 
 
@@ -2579,7 +2701,7 @@ bool Detector::addColumnStar(double xFP, double yFP, double flux)
  *         exposed count. The rows of the subfield itself are left out, because their flux is already in
  *         the pixel map.
  *
- * \return Flux per subfield column [photons]
+ * \return Flux per subfield column [e-]
  */
 
 arma::Row<float> Detector::getColumnStarFluxOutsideSubfield()
@@ -2777,7 +2899,6 @@ void Detector::applyShort2013CTImodel(string map)
         const bool addColumnStars = includesColumnStarsForCTI() && (columnStarMap.n_rows > 0)
                                     && (columnStarMapFirstRow <= (int)firstBufferRow)
                                     && (columnStarMapFirstRow + (int)columnStarMap.n_rows >= (int)subFieldZeroPointRow);
-        const float meanThroughputEfficiency = static_cast<float>(getMeanThroughputEfficiency());
 
         numberOfOccupiedTraps->zeros();
 
@@ -2788,7 +2909,7 @@ void Detector::applyShort2013CTImodel(string map)
 
             if (addColumnStars && (ccdRow >= firstRowExposed))
             {
-                charge += columnStarMap.row(ccdRow - columnStarMapFirstRow) * meanThroughputEfficiency;
+                charge += columnStarMap.row(ccdRow - columnStarMapFirstRow);   // [e-]
                 charge = arma::clamp(charge, 0.0f, static_cast<float>(fullWellSaturationLimit));
             }
 
@@ -3008,7 +3129,7 @@ void Detector::applyOpenShutterSmearing(float exposureTime)
 
     if (includesColumnStarsForSmearing() && (columnStarFluxPerColumn.n_elem == numColumnsPixelMap))
     {
-        openShutterSmearing += getColumnStarFluxOutsideSubfield() * static_cast<float>(getMeanThroughputEfficiency());   // [e-]
+        openShutterSmearing += getColumnStarFluxOutsideSubfield();   // [e-]
     }
 
     // Fast camera: lower half of the CCD is shielded off -> no contribution to open-shutter smearing here

@@ -48,6 +48,11 @@ DetectorWithMappedPSF::DetectorWithMappedPSF(ConfigurationParameters &configPara
 
     configure(configParam);
 
+    // The inverse of the mapped field distortion is a slow search: keep the undistorted
+    // coordinates of the pixels of the stars along the subfield columns.
+
+    cacheColumnStarCoordinates = true;
+
     // Create the groups in the HDF5 file where the different maps (i.e. pixel map,
     // bias register map, smearing map, etc.) will be saved. This needs to be done
     // BEFORE other methods write arrays to HDF5.
@@ -1678,15 +1683,6 @@ void DetectorWithMappedPSF::generateThroughputMap()
         mechanicalVignettingMask.fill(1);
 
     double xFPmmUndistorted, yFPmmUndistorted;         // Undistorted focal plan coordinates [mm]
-    double angle;                                      // Gnomonic radial distance from the optical axis [rad]
-    double relativeTransmissivityVariation;
-
-
-//    const double refAnglePolarizationRadians = deg2rad(refAnglePolarization);       // Reference angle for the polarisation efficiency [radians]
-//    const double acosPolarizationEfficiency = acos(polarizationEfficiency);
-
-//    const double refAngleQuantumEfficiencyRadians = deg2rad(refAngleQE);     // Reference angle for the quantum efficiency [radians]
-//    const double acosQuantumEfficiency = acos(relativeRefEfficiencyQE);        // Relative efficiency due to the angle dependency of the QE at the reference angle
 
     if (includeRelativeTransmissivity || includePolarization || includeQuantumEfficiency)
     {
@@ -1696,70 +1692,32 @@ void DetectorWithMappedPSF::generateThroughputMap()
         {
             for (unsigned int column = 0; column < numColumnsPixelMap; column++)
             {
-
-                // Distorted pixel coordinates (in the detector) -> distorted focal-plane coordinates
+                // Undistorted focal-plane coordinates of the pixel (computed in fillBackgroundMap())
 
                 xFPmmUndistorted = unDistortedX(row, column);
                 yFPmmUndistorted = unDistortedY(row, column);
 
-                // Angular distance [radians] of the pixel from the optical axis
+                throughputMap(row, column) = getThroughputEfficiency(xFPmmUndistorted, yFPmmUndistorted);
 
-                angle = camera.getGnomonicRadialDistanceFromOpticalAxis(xFPmmUndistorted, yFPmmUndistorted);  // [radians]
+                // Pixels outside the FOV are not exposed (mechanical vignetting)
 
-                if (includeRelativeTransmissivity)
+                if (includeRelativeTransmissivity && includeOpenShutterSmearing
+                    && (camera.getGnomonicRadialDistanceFromOpticalAxis(xFPmmUndistorted, yFPmmUndistorted) >= radiusFOV))
                 {
-                    if (angle >= radiusFOV)
-                    {
-                        throughputMap(row, column) = 0.0;
-
-                        if (includeOpenShutterSmearing)
-                            mechanicalVignettingMask(row, column) = 0;
-                    }
-
-                    else
-                    {
-                        angle = rad2deg(angle); // [degrees]
-                        relativeTransmissivityVariation = (  relTransmissivityCoefVector[0] * pow(angle, 2)
-                                                           + relTransmissivityCoefVector[1] * pow(angle, 4)
-                                                           + relTransmissivityCoefVector[2] * pow(angle, 6)) / 100.;
-
-                        throughputMap(row, column) *= (1 - relativeTransmissivityVariation);
-                    }
+                    mechanicalVignettingMask(row, column) = 0;
                 }
-
-                // Polarisation (Eq. 4-11 in PLATO-DLR-PL-RP-001)
-
-                // NOTE: the polarization is angle dependent, but since no info on this dependency is currently available,
-                //       we assume fow now it is fixed over the entire FOV.
-
-                if (includePolarization)
-                    throughputMap(row, column) *= expectedValuePolarization; //cos(angle / refAnglePolarizationRadians * acosPolarizationEfficiency);
-
-                // Quantum efficiency (Eq. 4-12 in PLATO-DLR-PL-RP-001)
-                // Pixel units before: [photons]
-                // Pixel units after: [electrons]
-
-                // NOTE: the QE is angle dependent, but since no info on this dependency is currently available,
-                //       we assume for now it is fixed over the entire FOV.
-
-                if (includeQuantumEfficiency)
-                    throughputMap(row, column) *= meanQE * meanAngleDependencyQE; //(meanQE * cos(angle / refAngleQuantumEfficiencyRadians * acosQuantumEfficiency));
             }
         }
     }
-
-    // Particulate contamination (Sect. 4.2.4.3 in PLATO-DLR-PL-RP-001)
-
-    if (includeParticulateContamination)
+    else
     {
-        throughputMap *= particulateContaminationEfficiency;
-    }
+        // Only the contamination, which is the same over the entire FOV
 
-    // Molecular contamination (Sect. 4.2.4.4 in PLATO-DLR-PL-RP-001)
+        if (includeParticulateContamination)
+            throughputMap *= particulateContaminationEfficiency;
 
-    if (includeMolecularContamination)
-    {
-        throughputMap *= molecularContaminationEfficiency;
+        if (includeMolecularContamination)
+            throughputMap *= molecularContaminationEfficiency;
     }
 }
 

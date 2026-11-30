@@ -98,13 +98,16 @@ class Detector: public HDF5Writer
         double getColumnStarsMagnitudeLimit();
         vector<tuple<double, double, double, double, double, double>> getFocalPlaneCoordinatesOfColumnStripSegments();
         void resetColumnStarMap();
-        bool addColumnStar(double xFP, double yFP, double flux);
+        bool addColumnStar(double xFP, double yFP, double xFPundistorted, double yFPundistorted, double flux);
+        void applyThroughputToColumnStars();
+        double getThroughputEfficiency(double xFPmmUndistorted, double yFPmmUndistorted);
+        pair<double, double> pixelToUndistortedFocalPlaneCoordinates(double row, double column);
         bool isInSubfield(double xFPmm, double yFPmm);
         bool constantSkyBackground;
 
         double getReadoutTimeBeforeNextExposure();
         virtual void applyDistortion(double &, double &){};
-        virtual void applyInverseDistortion(double &, double &){};
+        virtual void applyInverseDistortion(double &xFPmm, double &yFPmm);
         void addBackgroundMapToPixelMap(Camera &camera, double startTime);
         void addStraylightToPixelMap(double startTime);
 
@@ -339,11 +342,15 @@ class Detector: public HDF5Writer
         double meanDarkSignalPixelMap;           // Mean dark signal in the pixel map for the current exposure [e-]
 
         double columnStarsMagnitudeLimit;        // Only stars brighter than this V magnitude are simulated along the columns
-        arma::Mat<float> columnStarMap;          // Stars along the columns of the subfield, close to it: CCD rows from columnStarMapFirstRow x subfield columns [photons]
+        arma::Mat<float> columnStarMap;          // Stars along the columns of the subfield, close to it: CCD rows from columnStarMapFirstRow x subfield columns [photons, e- after applyThroughputToColumnStars()]
         int columnStarMapFirstRow = 0;           // CCD row of the first row of columnStarMap [pixels]
         int columnStarNearFirstRow = 0;          // Stars from this CCD row ... [pixels]
         int columnStarNearEndRow = 0;            //   ... up to this CCD row (excluded) are added to columnStarMap, the others to columnStarFluxPerColumn [pixels]
-        arma::Row<float> columnStarFluxPerColumn;   // Flux of the stars along the columns of the subfield that are not in columnStarMap, per subfield column [photons]
+        arma::Row<float> columnStarFluxPerColumn;   // Flux of the stars along the columns of the subfield that are not in columnStarMap, per subfield column [e-]
+        bool cacheColumnStarCoordinates = false; // Keep the undistorted coordinates of the columnStarMap pixels (when their computation is slow)
+        int columnStarCoordinatesFirstRow = 0;   // columnStarMapFirstRow for which columnStarUndistortedX/Y were computed [pixels]
+        arma::Mat<double> columnStarUndistortedX;   // Undistorted focal-plane coordinates of the columnStarMap pixels [mm]
+        arma::Mat<double> columnStarUndistortedY;
         static const int numColumnStarMarginPixels = 20;   // Stars this far beyond the subfield columns can still put flux in them [pixels]
 
         double chargeInjectionLevel;             // Percentage of the full well to be filled by charge injection [0-100]
