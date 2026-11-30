@@ -1182,6 +1182,11 @@ void Camera::exposeColumnsWithStars(Detector &detector, unsigned long numColumnS
         tie(starID, raStar, decStar, magStar) = sky.getSelectedColumnStar(starIndex);
         tie(xStar, yStar) = skyToFocalPlaneCoordinates(raStar, decStar);
 
+        // The undistorted position is needed for the throughput at the position of the star
+
+        const double xStarUndistorted = xStar;
+        const double yStarUndistorted = yStar;
+
         if (isMapped)
         {
             detector.applyDistortion(xStar, yStar);
@@ -1193,9 +1198,13 @@ void Camera::exposeColumnsWithStars(Detector &detector, unsigned long numColumnS
 
         const double fluxStar = fluxFactor * pow(10.0, -0.4 * magStar) * exposureTime;    // [photons]
 
-        if (detector.addColumnStar(xStar, yStar, fluxStar))
+        if (detector.addColumnStar(xStar, yStar, xStarUndistorted, yStarUndistorted, fluxStar))
             numStarsAdded++;
     }
+
+    // The stars close to the subfield are on a map in [photons]: apply the throughput per pixel
+
+    detector.applyThroughputToColumnStars();
 
     Log.info("Camera: added " + to_string(numStarsAdded) + " stars along the columns of the sub-field");
 }
