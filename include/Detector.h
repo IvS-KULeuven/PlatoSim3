@@ -99,12 +99,13 @@ class Detector: public HDF5Writer
         vector<tuple<double, double, double, double, double, double>> getFocalPlaneCoordinatesOfColumnStripSegments();
         void resetColumnStarMap();
         bool addColumnStar(double xFP, double yFP, double flux);
+        pair<double, double> pixelToUndistortedFocalPlaneCoordinates(double row, double column);
         bool isInSubfield(double xFPmm, double yFPmm);
         bool constantSkyBackground;
 
         double getReadoutTimeBeforeNextExposure();
         virtual void applyDistortion(double &, double &){};
-        virtual void applyInverseDistortion(double &, double &){};
+        virtual void applyInverseDistortion(double &xFPmm, double &yFPmm);
         void addBackgroundMapToPixelMap(Camera &camera, double startTime);
         void addStraylightToPixelMap(double startTime);
 
