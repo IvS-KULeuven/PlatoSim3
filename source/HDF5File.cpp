@@ -1659,11 +1659,8 @@ void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<T>
 
     // Create a DataSpace defining the shape and type of the data
 
-    const unsigned int Ndimensions = 2;
-    unsigned long long shape[Ndimensions];
-    shape[0] = A.n_rows;
-    shape[1] = A.n_cols;
-    H5::DataSpace arraySpace(Ndimensions, shape);
+    const hsize_t shape[2] = {A.n_rows, A.n_cols};
+    H5::DataSpace arraySpace(2, shape);
 
     // Check if the array is not already in the file.
     // There seems to be only a dirty way of determining this:
@@ -1735,8 +1732,30 @@ H5::PredType HDF5File::getPredType(const arma::Mat<T>& A)
         return H5::PredType::NATIVE_FLOAT;
     if(typeid(T) == typeid(uint16_t))
         return H5::PredType::NATIVE_UINT16;
+    if(typeid(T) == typeid(int))
+        return H5::PredType::NATIVE_INT;
 
-   throw H5FileException("HDF5File::getPredType(): supported datatypes are float and uint16_t");
+   throw H5FileException("HDF5File::getPredType(): supported datatypes are float, uint16_t, and int");
+}
+
+
+
+
+// HDF5File::writeArray() for 2D integer armadillo arrays
+//
+// PURPOSE: write a 2D armadillo array to a specified group in the HDF5 file.
+//
+// INPUT: array: 2D integer armadillo array
+//        groupName: name of an existing HDF5 Group in the file. Starts with "/".
+//        arrayName: unique name of the array in the group, e.g. "CCD"
+//
+// OUTPUT: None
+
+void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<int>& A)
+{
+    // Use the templated version, explicitly specifying the type to avoid that this function calls itself
+
+    writeArray<int>(groupName, arrayName, A);
 }
 
 

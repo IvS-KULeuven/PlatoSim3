@@ -72,6 +72,7 @@ class HDF5File
 
         virtual void writeArray(string groupName, string arrayName, const arma::Mat<float>& A);
         virtual void writeArray(string groupName, string arrayName, const arma::Mat<uint16_t>& A);
+        virtual void writeArray(string groupName, string arrayName, const arma::Mat<int>& A);
 
         double readDoubleGroupAttribute(string groupName, string attributeName);
         int readIntegerGroupAttribute(string groupName, string attributeName);

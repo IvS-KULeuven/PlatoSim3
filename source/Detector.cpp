@@ -192,8 +192,6 @@ Detector::Detector(ConfigurationParameters &configParam,
     smearingMap.zeros(numRowsSmearingMap, numColumnsPixelMap);
     throughputMap.ones(numRowsPixelMap, numColumnsPixelMap);
 
-    badPixelMap.ones(numRows, numColumns);
-
     if (!constantSkyBackground)
     {
         // Initialize the background map
@@ -252,8 +250,14 @@ Detector::Detector(ConfigurationParameters &configParam,
 
     decimalNumCosmicHitsDistribution = uniform_real_distribution<double>(0, 1);
 
-    badPixelDistribution = bernoulli_distribution(1-badPixelParameter);
-    generateBadPixelMap();
+    // The bad pixel map covers the entire CCD, so only generate it if it is needed
+
+    if (includeBadPixelMap)
+    {
+        badPixelMap.ones(numRows, numColumns);
+        badPixelDistribution = bernoulli_distribution(1-badPixelParameter);
+        generateBadPixelMap();
+    }
     
 }
 
@@ -653,6 +657,14 @@ void Detector::updateParameters(double time)
      if (includeBadPixelMap)
      {
          badPixelParameter = configParam.getDouble("CCD/BadPixelMap/badPixelParameter");
+
+         // The parameter is a probability. The negation makes sure that NaN is rejected as well.
+
+         if (!(badPixelParameter >= 0.0 && badPixelParameter <= 1.0))
+         {
+             string msg = "Detector::configure(): CCD/BadPixelMap/badPixelParameter in input yaml file should be in [0, 1].";
+             throw ConfigurationException(msg);
+         }
      }
 
     // Configuration parameters for the HDF5 file output
@@ -3618,18 +3630,17 @@ void Detector::initHDF5Groups()
  */ 
 void Detector::writeBadPixelMapToHDF5()
 {
-    arma::Mat<float> badPixelCCDMap =
-        arma::conv_to<arma::Mat<float>>::from(badPixelMap);
-    badPixelCCDMap.transform([](double val) {return (val > 0.5) ? 0. : 1.; });
+    // In badPixelMap a good pixel is 1 and a bad pixel is 0. In the HDF5 file it is the other way around.
+
+    arma::Mat<int> badPixelCCDMap = 1 - badPixelMap;
     hdf5File.writeArray("/BadPixelMap", "CCD", badPixelCCDMap);
 
     unsigned int subFieldLastPointRow = subFieldZeroPointRow + numRowsPixelMap;
     unsigned int subFieldLastPointColumn = subFieldZeroPointColumn + numColumnsPixelMap;
 
 
-    arma::Mat<float> badPixelSubfieldMap =
-        arma::conv_to<arma::Mat<float>>::from(
-                badPixelCCDMap.submat(subFieldZeroPointRow, subFieldZeroPointColumn, subFieldLastPointRow - 1, subFieldLastPointColumn - 1));
+    arma::Mat<int> badPixelSubfieldMap =
+        badPixelCCDMap.submat(subFieldZeroPointRow, subFieldZeroPointColumn, subFieldLastPointRow - 1, subFieldLastPointColumn - 1);
 
     hdf5File.writeArray("/BadPixelMap", "Subfield", badPixelSubfieldMap);
 }
