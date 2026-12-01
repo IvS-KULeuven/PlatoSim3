@@ -3633,7 +3633,11 @@ void Detector::writeBadPixelMapToHDF5()
     // In badPixelMap a good pixel is 1 and a bad pixel is 0. In the HDF5 file it is the other way around.
 
     arma::Mat<int> badPixelCCDMap = 1 - badPixelMap;
-    hdf5File.writeArray("/BadPixelMap", "CCD", badPixelCCDMap);
+
+    // The map of the entire CCD is large but consists mostly of zeros, so compress it
+
+    const bool compress = true;
+    hdf5File.writeArray("/BadPixelMap", "CCD", badPixelCCDMap, compress);
 
     unsigned int subFieldLastPointRow = subFieldZeroPointRow + numRowsPixelMap;
     unsigned int subFieldLastPointColumn = subFieldZeroPointColumn + numColumnsPixelMap;

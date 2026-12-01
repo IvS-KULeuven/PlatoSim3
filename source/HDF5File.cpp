@@ -1646,7 +1646,8 @@ void HDF5File::writeArray(string groupName, string arrayName, double* array, int
 //
 // OUTPUT: None
 template<typename T>
-void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<T>& A)
+void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<T>& A,
+                          const H5::DSetCreatPropList &propList)
 {
     // Sanity check on the shape of the array
 
@@ -1691,7 +1692,7 @@ void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<T>
 
     // Inside the Images group, make room for the image array
 
-    H5::DataSet arrayDataset = file->createDataSet(arrayPath.c_str(), predType, arraySpace);
+    H5::DataSet arrayDataset = file->createDataSet(arrayPath.c_str(), predType, arraySpace, propList);
 
     // Copy the Armadillo array to a vector, because the internally Armadillo stores the data column-major
     // while HDF5 assumes data to be stored row-major
@@ -1748,14 +1749,35 @@ H5::PredType HDF5File::getPredType(const arma::Mat<T>& A)
 // INPUT: array: 2D integer armadillo array
 //        groupName: name of an existing HDF5 Group in the file. Starts with "/".
 //        arrayName: unique name of the array in the group, e.g. "CCD"
+//        compress:  whether or not to apply (lossless) compression to the array. If the HDF5 library
+//                   was built without zlib, the array is written uncompressed.
 //
 // OUTPUT: None
 
-void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<int>& A)
+void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<int>& A, bool compress)
 {
+    H5::DSetCreatPropList propList;
+
+    if (compress)
+    {
+        if (H5Zfilter_avail(H5Z_FILTER_DEFLATE) > 0)
+        {
+            // Only chunked datasets can be compressed. A chunk cannot be larger than the array itself.
+
+            const hsize_t maxChunkSize = 512;
+            const hsize_t chunkDims[2] = {std::min<hsize_t>(A.n_rows, maxChunkSize), std::min<hsize_t>(A.n_cols, maxChunkSize)};
+            propList.setChunk(2, chunkDims);
+            propList.setDeflate(4);
+        }
+        else
+        {
+            Log.warning("HDF5File::writeArray(): HDF5 library has no zlib support, writing " + groupName + "/" + arrayName + " uncompressed.");
+        }
+    }
+
     // Use the templated version, explicitly specifying the type to avoid that this function calls itself
 
-    writeArray<int>(groupName, arrayName, A);
+    writeArray<int>(groupName, arrayName, A, propList);
 }
 
 

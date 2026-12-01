@@ -21,6 +21,8 @@ Checklist to update for a future release:
 * Bugfix of the flatfield from file (`CCD/Flatfield/Source = FromFile`) for the mapped PSF, which expected a map at sub-pixel level. All PSF models now use the same pixel-level PRNU file.
 * Bugfix of the cosmics, where the flux of the first pixel of a cosmic trail was counted twice.
 * Bugfix of the cosmics in the bias maps, where the entry columns were drawn over the width of the subfield instead of the width of the bias map.
+* Bugfix of the bad pixel map, which was generated with an uninitialised `badPixelParameter` when `includeBadPixelMap` was set to `no`. The map is now only generated when it is needed.
+* Bugfix of the 2D `HDF5File::writeArray()` template, which did not compile with HDF5 v2.2.0.
 * `platosim` now exits with an error code and a log message instead of aborting (and dumping core) when a simulation fails.
 * Bugfix of `picsim --vizier` when using the Gaia G magnitude.
 * Bugfixes in `picsim.py`, `varsim.py`, `varsource.py`, `starquery.py`, `plot.py`, and `simfile.py` after the upgrade to Python 3.12.
@@ -50,6 +52,9 @@ Checklist to update for a future release:
 ### Added
 
 * Added a bad pixel map, following a Bernoulli distribution: new configuration parameters `CCD/BadPixelMap/includeBadPixelMap`, `CCD/BadPixelMap/badPixelParameter`, `RandomSeeds/BadPixelSeed`, and `ControlHDF5Content/WriteBadPixelMap`. The map is written to the HDF5 group `BadPixelMap`.
+* The bad pixel maps in the HDF5 file are stored as integers (1 for a bad pixel, 0 for a good pixel), and the map of the entire CCD is compressed if the HDF5 library supports zlib.
+* The simulation now stops with an error if `CCD/BadPixelMap/badPixelParameter` is not in [0, 1].
+* The bad pixel configuration parameters, including the `BadPixelSeed` that was actually used, are now written to the HDF5 group `InputParameters`.
 * Added the option `--pipe_zarr_output` to `platonium.py` to store the pipeline output in zarr format.
 * Added the script `scripts/yamlio.py` to compare two YAML files. `platonium.py -v 3` now writes a `.yaml_diff` file with the differences between the input and output configuration.
 * Added the script `scripts/starcat2picsim.py` to convert a user ascii/csv catalogue into a PLATOnium target catalogue.
