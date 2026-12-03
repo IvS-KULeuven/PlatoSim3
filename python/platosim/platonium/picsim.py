@@ -449,7 +449,8 @@ General notes:
             if self.sample == 'tPIC':
                 df = df[df.source & 4 == 4]
             elif self.sample == 'P1':
-                df = df[df.tPIC & 1 == 1]
+                # Exclude P2 (being a subsample of P1)
+                df = df[(df.tPIC & 1 == 1) & (df.tPIC & 2 == 0)]
             elif self.sample == 'P2':
                 df = df[df.tPIC & 2 == 2]
             elif self.sample == 'P5':
