@@ -1343,8 +1343,8 @@ def getDataGaps(time, quarter=range(1,9), seed=None, ofile=False, plot=False):
         
     # Show figure
 
-    if n_roll != 0:
-
+    if plot and (n_roll != 0):
+        
         fig, ax = plt.subplots(figsize=(7.5, 3.8))
         ax.axhline(y=0, linestyle=':', color='k')
 
