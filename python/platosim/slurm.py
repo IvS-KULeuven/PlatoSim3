@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-
 """
 Library of functions used for SLURM computations.
 
@@ -25,17 +24,14 @@ from tqdm import tqdm
 import platosim.utilities as ut
 from platosim.utilities import errorcode
 
-
 #==============================================================#
 #                        SLURM UTILITIES                       #
 #==============================================================#
-
 
 def getJobScript(ids, groups, cameras, quarters,
                  nodes=1, cpusPerNode=36, memoryPerCore=184,
                  memoryPerSim=300, timePerSim=15, timeSafeLimit=1,
                  ofile=False, verbose=True):
-
     """Function to create a SLURM job script to be used on the VSC.
 
     Parameters
@@ -71,7 +67,6 @@ def getJobScript(ids, groups, cameras, quarters,
     script : string
         A string containing the requested job script
     """
-
     # Number of idividual simulations
     numSim = ids[-1] * groups[-1] * cameras[-1] * quarters[-1]
 
@@ -107,7 +102,6 @@ def getJobScript(ids, groups, cameras, quarters,
     walltime     = str(datetime.timedelta(seconds=int(walltimeSafe)))
 
     # Generate job script
-
     script = \
     f"""
     #!/bin/bash -l
@@ -167,11 +161,7 @@ def getJobScript(ids, groups, cameras, quarters,
     return script
 
 
-
-
-
 def getParamFile(ids, groups, cameras=None, quarters=None, fcam=False, ofile=False):
-
     """Function to create a job script to be used on the VSC.
 
     Parameters
@@ -194,21 +184,18 @@ def getParamFile(ids, groups, cameras=None, quarters=None, fcam=False, ofile=Fal
     textfile : string
         A string containing the requested parameter space
     """
-
     # Check if F-CAM is requested -> Group 5
     if fcam:
         G = range(5,6)
         C = range(1,3)
 
     # Add rows in a loop
-
     if cameras is None and quarters is None:
         # Add rows in a loop
         textfile = "id,group\n"
         for idNo in ids:
             for groupNo in groups:
                 textfile += f"{idNo},{groupNo}\n"
-    
     elif quarters is None:
         # Add rows in a loop
         textfile = "id,group,camera\n"
@@ -228,23 +215,18 @@ def getParamFile(ids, groups, cameras=None, quarters=None, fcam=False, ofile=Fal
     if ofile:
         with open(ofile, "w") as ofile:
             ofile.write(dedent(textfile).strip())
-
+            
     return textfile
 
 
-
-
 def convertWorkerLog(workerLog):
-
     """Get a pandas data frame of the worker log.
 
     This function takes the worker log file in ascii format and convert
     it to a pandas data frame for easier data handling.
     """
-    
     month_convert = {'Jan': 1, 'Feb': 2, 'Mar': 3, 'Apr': 4, 'May': 5, 'Jun': 6, 
                      'Jul': 7, 'Aug': 8, 'Sep': 9, 'Oct': 10, 'Nov': 11, 'Dec': 12}
-
     df = pd.read_csv(workerLog, sep=r'\s+|\t+|\s+\t+|\t+\s+', engine='python',
                      names=['state', 'a', 'core', 'b', 'c',
                             'month', 'date', 'time', 'year'])
@@ -261,33 +243,26 @@ def convertWorkerLog(workerLog):
 
     return df.drop(['month', 'date', 'time', 'year'], axis=1)
 
-
-
-
     
 def workerOverview(workerLog, paramFile, ofile=False, plot=False, fullFrame=False):
-
     """Overview of the run time for worker using SLURM.
     """
-
     # Load data frame and manipulate worker log 
-
     df = convertWorkerLog(workerLog)        
     unique = df.sim.unique()
     umax = len(unique)
     imax = 96
 
     # If requested, plot an overview of start and end times
-    
     if plot:
         if umax < imax: nmax = umax
         else: nmax = imax
         fig, ax = plt.subplots(1, 1, figsize=(8, int(3.0+0.1*nmax)))
 
+    # Loop over each item
     dex, walltime = [], []
     for i in tqdm(unique, bar_format=ut.tqdmBar()):
         df0 = df[df.sim == i]
-
         # Completed CPUs
         if df0.shape[0] == 2 and df0.state.to_numpy()[1] == 'completed':
             walltime.append(df0.datetime.iloc[1].timestamp() - df0.datetime.iloc[0].timestamp())
@@ -325,7 +300,6 @@ def workerOverview(workerLog, paramFile, ofile=False, plot=False, fullFrame=Fals
 
     # Check how many simulations that did not finish in time
     # Also save a parameterisation file in that case
-        
     if dex:
         paramFile = Path(paramFile)
         df1 = pd.read_csv(paramFile)
