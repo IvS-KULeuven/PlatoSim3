@@ -109,10 +109,9 @@ def errorcode(API, message):
 
 
 def fileMatch(fileList, stringList):
-    """
-    fileMatch(fileList, stringList)
+    """fileMatch(fileList, stringList)
     
-    returns the list of files from fileList in which all strings from stringList 
+    Returns the list of files from fileList in which all strings from stringList 
     can be found, in any order Case sensitive.
     """
     while (len(stringList)>1):
@@ -452,10 +451,6 @@ def sortAfterDensity(x, y):
     ------
     x', y', z' : ndarray
         Sorted arrays after density map, z.
-
-    Example
-    -------
-    >> plt.scatter(x, y, c=z, cmap='jet')
     """
     # Calculate the point density
     xy = np.vstack([x,y])
@@ -607,11 +602,6 @@ def massLuminosityRelation(R, Teff):
     Using the Teff in the mass-luminosity relation, one can find
     the stellar mass for a main sequence dwarf star. Method valid
     for (0.43 < M/Msun < 2)
-
-    Notes
-    -----
-    Reference from:
-    https://en.wikipedia.org/wiki/Mass%E2%80%93luminosity_relation
     """
     return R**(1/2) * Teff/5777.
 
@@ -698,7 +688,6 @@ def cart2pol(x, y):
     phi = np.rad2deg(np.arctan2(y, x)) - 180
     rho = np.sqrt(x**2 + y**2)
     return (phi, rho)
-
 
 
 def mm2pixels(distanceMm, focalLength, plateScale):
@@ -981,7 +970,7 @@ def getPointingField(name, unit='deg', system='icrs'):
           'SPF':   [ 86.79870508, -46.39594703,  10.0000],  # PIC 1.1.0
           'LOPN1': [277.18023,     52.85952,    -13.9947],  # PIC 2.0.0
           'LOPS2': [ 95.31043,    -47.88693,     13.9947],  # PIC >= 2.0.0
-          'KUL20': [ 86.79870508, -46.39594703,  0.0]}      # TN of KUL20
+    }
 
     # Check data field exists
     try:
@@ -1045,7 +1034,6 @@ def getJitterNoiseLimitNSR(rms, tdur=3600, camType='normal'):
 
         
 def getPhotonNoiseLimitNSR(mag, passband='P', camType='normal', ncam=1, ntra=1, tdur=3600):
-
     """NSR estimate in the photon noise limit of bright stars.
 
     The stellar flux are calculated from the PLATO passband found by 
@@ -1074,7 +1062,6 @@ def getPhotonNoiseLimitNSR(mag, passband='P', camType='normal', ncam=1, ntra=1, 
     """
 
     # Choose cycle and exposure time [s] for either the normal or fast cameras
-
     if camType == 'normal':
         texp = 21.
         tcyc = 25.
@@ -1086,11 +1073,9 @@ def getPhotonNoiseLimitNSR(mag, passband='P', camType='normal', ncam=1, ntra=1, 
     gain = 2.18 * 0.0186 
         
     # Flux of stars [e-/s]
-    
     if passband == "V":
         f0 = 1.00179e8
         f = 10**(-0.4 * mag) * f0
-
     elif passband == 'P':
         # The P passband zero-point
         if camType == 'normal':
@@ -1101,28 +1086,20 @@ def getPhotonNoiseLimitNSR(mag, passband='P', camType='normal', ncam=1, ntra=1, 
             zp = 19.81
         # Calculate flux
         f = 10**(-0.4 * (mag - zp))
-
     else:
         errorcode('error', f'Wrong {camType} name!')
 
     # Observed total flux [ADU/exp]
-
-    
     # SNR from pure photon noise and NSR from uncorrelated noise.
     # Gaussian statistic gives sigma --> sigma/sqrt(N)
     #tdur = (tdur / tcyc) * texp
     flux = f * tdur * gain * texp
-    nsr  = 1e6 / np.sqrt(flux * ncam * ntra)
-        
+    nsr  = 1e6 / np.sqrt(flux * ncam * ntra)        
     return nsr 
-
-
-
 
 
 def getBackgroundNoiseLimitNSR(mag, passband='P', camType='normal',
                                tdur=3600, bg=124, ncam=1):
-
     """NSR estimate in the photon noise limit of bright stars.
 
     The stellar flux are calculated from the PLATO passband found by 
@@ -1176,15 +1153,11 @@ def getBackgroundNoiseLimitNSR(mag, passband='P', camType='normal',
     return np.sqrt((bg/f)**2 * tdur) / np.sqrt(ncam)
 
 
-
-
 #--------------------------------------------------------------#
 #                       PLATONIUM FUNCTIONS                    #
 #--------------------------------------------------------------#
 
-
 def convertQuarterRange(dQ):
-
     """Function to sort a quarter ranges.
     
     Small function that takes a string of numbers (here quarters)
@@ -1192,36 +1165,24 @@ def convertQuarterRange(dQ):
     ranges. If a single number is given, an quarter integer is 
     returned.
     """
-    
     quarters = []
     for part in dQ.split(','):
-
         if '-' in part:
-
             # If a range in mag is provided
-
             q1, q2 = part.split('-')
             q1, q2 = int(q1), int(q2)
             quarters.append(q1)
             quarters.append(q2)
-            
         else:
-
             # If only one mag-value is given select 1 mag around it
-
             q1 = int(part)
             quarters.append(q1)
 
     # That's it!
-            
     return quarters
 
 
-
-
-
 def convertMagnitudeRange(dm):
-
     """Function to sort magnitudes ranges.
 
     Small function that takes a string of numbers (here of magnitudes)
@@ -1241,77 +1202,48 @@ def convertMagnitudeRange(dm):
     magRange : range()
         Corresponding magnitude range using the range() object.
     """
-    
     magRange = []
     for part in dm.split(','):
-        
         if '-' in part:
-
             # If a range in mag is provided
-
             m1, m2 = part.split('-')
             m1, m2 = float(m1), float(m2)
-            
         else:
-            
             # If only one mag-value is given select 1 mag around it
-            
             m1 = float(part) - 0.5
             m2 = float(part) + 0.5
-            
         magRange.append(m1)
         magRange.append(m2)
 
     # That's it!
-        
     return magRange        
 
 
-
-
-
 def getMainSequenceLimit(Teff):
-    
     """Function defined the devision between dwarfs and sub-giants.
 
-    We use the limit defined by: Pecaut and Mamajek (2013)
+    Resource: Pecaut and Mamajek (2013)
     """
-
     return 1 + 2 * 1e-7 * (Teff - 4000)**2
 
 
-
-
-
 def diff(new, old):
-
     """Find the index where a value is nearest the array values. 
     """
-
     return (new - old) / old
 
 
-
-
-
 def superLorentzian(nu, b, sigma):
-
     """Calculate the super Lorentzian function.
     """
-    
     xi = 2. * np.sqrt(2) / np.pi
     
     return (xi * sigma**2. / b) / (1+(nu/b)**4.)
 
 
-
-
-
 def rebin3(x, xp, fp):
-
     """Rebinning method by S. Sarkar.
     """
-    
     if np.diff(xp).min() < np.diff(x).min():
 
         # Binning
@@ -1335,12 +1267,7 @@ def rebin3(x, xp, fp):
     return x, new_f
 
 
-
-
-
-
 def copyInputYAML(field, odir):
-
     """Function to copy and adjust a yaml ready to launch.
 
     Parameters
@@ -1356,16 +1283,13 @@ def copyInputYAML(field, odir):
     converted to the PLATO passband since PlatoSim uses the
     V magnitude as a standard.
     """
-
     # Get files names of YAML files
     yaml_old = Path(os.getenv("PLATO_PROJECT_HOME") + "/inputfiles/inputfile.yaml")
     yaml_new = odir / "inputfile.yaml"
 
     # Copy YAML if it doesn't exist already
     if not yaml_new.is_file():
-
         shutil.copy(yaml_old, yaml_new)
-
         # Find and replace a few strings:
         with open(yaml_new, 'r') as file:
             filedata = file.read()
@@ -1414,9 +1338,7 @@ def copyInputYAML(field, odir):
                 file.write(filedata)
 
 
-
 def copyVizierInputYAML(field, odir):
-
     """Function to copy and adjust a yaml ready to launch.
 
     Parameters
@@ -1432,16 +1354,13 @@ def copyVizierInputYAML(field, odir):
     converted to the PLATO passband since PlatoSim uses the
     V magnitude as a standard.
     """
-
     # Get files names of YAML files
     yaml_old = Path(os.getenv("PLATO_PROJECT_HOME") + "/inputfiles/inputfile.yaml")
     yaml_new = odir / "inputfile_vizier.yaml"
 
     # Copy YAML if it doesn't exist already
     if not yaml_new.is_file():
-
         shutil.copy(yaml_old, yaml_new)
-
         # Find and replace a few strings:
         with open(yaml_new, 'r') as file:
             filedata = file.read()
