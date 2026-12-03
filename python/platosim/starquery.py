@@ -101,21 +101,22 @@ def _fetch_gaia_columns(flag_stellar, flag_variable, flag_quasar):
     return ','.join(columns)
 
 
+def _fetch_simbad_mirror():
+    """Fix to fetch data from CDS/Simbad mirror site.
+    Resource: https://cds.unistra.fr/
+    """
+    simbad = Simbad()
+    simbad.server = "simbad.harvard.edu"
+    return simbad
+
 
 def _submit_simbad_query(source, wait=5):
     """Function to query source in Simbad database.
-
-    This function query a source from the following site:
-    https://simbad.cds.unistra.fr/simbad/
-    It wait until <wait> for a response by Simbad and return
-    astroquery table. Else it ends in error -> check server.
     """
-    signal.alarm(wait)
-    try:
-        result_table = Simbad.query_object(source)
-    except:
-        ut.errorcode('error', f'Server not responding. Check: https://simbad.cds.unistra.fr/simbad/')
-        
+    # Fetch Simbad mirror and query object
+    simbad = _fetch_simbad_mirror()
+    result_table = simbad.query_object(source)
+
     # Check and return table
     if result_table is None:
         raise LookupError(f"No Simbad results for {source} (check if name exist on Simbad)..")
@@ -301,7 +302,7 @@ def ticQuery(star, radius=2, Vmax=18, outFile=None):
         it is not removed by the Vmax cut.
     """
     # Get the coordinates of the star from Simbad
-    result_table = Simbad.query_object(star)
+    result_table = _submit_simbad_query(star)
     if result_table is None:
         raise ValueError(f"Could not find {star} in Simbad.")
     ra = result_table["RA"][0]
@@ -342,7 +343,7 @@ def gaiaQuery(star):
         The Gaia DR2 ID of the star.
     """
     # Query for target star
-    result_table = Simbad.query_objectids(star)
+    result_table = _submit_simbad_query(star)
     if result_table is None:
         raise LookupError(f"No Simbad results for {star} (probably not a star)")
 

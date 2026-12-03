@@ -876,13 +876,13 @@ General notes:
             print(self.df)
             print(f'\nCatalogue for {self.simbad} contaminants:')
             print(self.dc)
-            
+
         # Plot if requested
         if self.plot:
             c = 'yellow'
             cat = SkyCoord(self.df.ra, self.df.dec, frame='icrs', unit=u.deg)
             if cat.galactic.b < 0:
-                self.pic   = 'PIC210'
+                self.pic   = 'PIC220'
                 self.field = 'LOPS2'
             else:
                 self.pic   = 'PIC200'
@@ -891,7 +891,8 @@ General notes:
             fig, ax = pt.drawStarsInSkyAitoff(self.df.ra, self.df.dec, color=c, ms=50)
             plt.show()
             # Plot Zoom-in on FOV
-            fig, ax = pt.plotPlatoFOV(self.field, ncamStars=True, clabel=r'$P$ [mag]', s=150, lw=0.3)
+            fig, ax = pt.plotPlatoFOV(self.field, ncamMap=self.pic, ncamStars=True,
+                                      clabel=r'$P$ [mag]', s=150, lw=0.3)
             ax.scatter(cat.ra.deg, cat.dec.deg, marker='o', c=c, ec='k',
                        transform=ax.get_transform('icrs'), s=150)
             plt.show()
