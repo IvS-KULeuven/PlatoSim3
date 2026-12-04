@@ -10,7 +10,6 @@ from platosim.utilities import errorcode
 
 errorcode('software', '\nTEST HARNESS FOR THE PLATONIUM TOOLKIT')
 
-#os.system('source $PLATO_PROJECT_HOME/.venv/bin/activate')
 project = 'validation'
 path = Path(os.getenv('PLATO_PROJECT_HOME')) / 'python/platosim/platonium'
 wdir = Path(os.getenv('PLATO_WORKDIR')) / project
@@ -38,8 +37,8 @@ checks = [
     f'-h > /dev/null',
     f'--pic 100 P1 LOPS2 --group 1 --ncams 24 --project {project} -v 0',
     f'--pic 100 P1 LOPS2 --spec G --lum V --mag 9.5-11.2 -o {idir} -v 0',
+    f'--pic all all LOPS2 --incat {idir}/starcat**LOPS2**.ftr --project {project} -v 0',    
     f'--pic 100 P5 LOPN1 --release PIC200 --dist 30 --dmag 8 --project {project} -v 0',
-    #f'--pic all all LOPS2 --incat {idir}/starcat**.ftr --project {project} -v 0',
     f'--simbad Mizar --project {project} -v 0',
     f'--vizier LOPN1 -v 0',
     f'--vizier custom --pointing 70 20 13 -v 0',
@@ -78,11 +77,11 @@ errorcode('module', '\nValidation tests for platonium')
 checks = [
     f'-h > /dev/null',
     f'1 1 1 1 --project {project} --sample P1 --nexp 1 --bexp 100 --seed 12345 --performance expected -v 0 -w',
-    f'2 2 2 1 --project {project} --field LOPS2 --tdur 0.1 --bdur 5 --con_none --cadence 25 -v 0 -w',
-    f'3 3 3 1 --project {project} --field LOPS2 --nexp 1 --mag 10 --con_dmag 5 --con_dist 45 -v 0 -w',
     f'5 1 5 1 --project {project} --field LOPN1 --nexp 1 --varfile {idir}/varsource1.txt -v 0 -w',
-    f'6 2 6 1 --project {project} --field LOPN1 --nexp 1 --yaml inputfile.yaml --compress --saveplot -v 0 -w',
-    f'4 4 4 1 --project {project} --field LOPS2 --tdur 5 --mask 1 --detrend poly --poly_deg 2 --clip -v 0 -w',
+    f'6 2 6 1 --project {project} --field LOPN1 --nexp 1 --yaml inputfile.yaml --compress --saveplot -v 0 -w',    
+    f'2 2 2 1 --project {project} --field LOPS2 --sample P1 --tdur 0.1 --bdur 5 --con_none --cadence 25 -v 0 -w',
+    f'3 3 3 1 --project {project} --field LOPS2 --sample P1 --nexp 1 --mag 10 --con_dmag 5 --con_dist 45 -v 0 -w',
+    f'4 4 4 1 --project {project} --field LOPS2 --sample P1 --tdur 5 --mask 1 --detrend poly --poly_deg 2 --clip -v 0 -w',
 ]
 validation('platonium', checks)
 
