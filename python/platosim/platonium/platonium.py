@@ -1636,7 +1636,7 @@ class PLATOnium(object):
                                outputDir=self.platosimInputDir,
                                server='plato')
 
-        if self.quarter == 1 and int(self.df0['CCD']) == 1:
+        if self.quarter == 1 and int(self.df0['CCD'].iloc[0]) == 1:
             os.system(f'cp {spiralFileBase} {spiralFileQuarterN}')
         else:
             # Load file
