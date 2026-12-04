@@ -391,7 +391,7 @@ class VarSim(object):
                       'R'     : 
                       'Teff'  : 
                       'logg'  : ,
-                      'metal' : ,
+                      'MH' : ,
             }
         """
         # Planet host stars
@@ -403,7 +403,7 @@ class VarSim(object):
                       'R'     : 0.216 * u.R_sun, 
                       'Teff'  : 3026 * u.K,
                       'logg'  : 4.5,
-                      'metal' : 0.0,
+                      'MH' : 0.0,
             }            
         if source == 'WASP-43': # http://exoplanet.eu/catalog/wasp-33_b/
             params = {'star'  : source,
@@ -413,7 +413,7 @@ class VarSim(object):
                       'R'     : 0.667 * u.R_sun,
                       'Teff'  : 4520 * u.K,
                       'logg'  : 4.5,
-                      'metal' : 0.0,
+                      'MH' : 0.0,
             }
         if source == 'Sun':
             params = {'star'  : source,
@@ -423,7 +423,7 @@ class VarSim(object):
                       'R'     : 1 * u.R_sun,
                       'Teff'  : 5777 * u.K,
                       'logg'  : 4.5,
-                      'metal' : 0.0
+                      'MH' : 0.0
             }            
         if source == 'CoRoT-1':
             params = {'star'  : source,
@@ -433,7 +433,7 @@ class VarSim(object):
                       'R'     : 1.11 * u.R_sun,
                       'Teff'  : 6298 * u.K,
                       'logg'  : 4.5,
-                      'metal' : 0.0,
+                      'MH' : 0.0,
             }            
         if source == 'Kepler-21':
             params = {'star'  : source,
@@ -443,7 +443,7 @@ class VarSim(object):
                       'R'     : 1.90 * u.R_sun,
                       'Teff'  : 6305 * u.K,
                       'logg'  : 4.5,
-                      'metal' : 0.0,                      
+                      'MH' : 0.0,                      
             }            
         if source == 'WASP-33':
             params = {'star'  : source,
@@ -453,7 +453,7 @@ class VarSim(object):
                       'R'     : 1.77 * u.R_sun,
                       'Teff'  : 7430 * u.K,
                       'logg'  : 4.5,
-                      'metal' : 0.0,                      
+                      'MH' : 0.0,                      
             }                        
 
         # Pulsating stars (MOCKA defaults)
@@ -465,7 +465,7 @@ class VarSim(object):
                       'R'     : 10.0 * u.R_sun,
                       'Teff'  : 26000 * u.K,
                       'logg'  : 3.8,
-                      'metal' : -0.5,                      
+                      'MH' : -0.5,                      
             }                        
         if source == 'SPB':
             params = {'star'  : source,
@@ -475,7 +475,7 @@ class VarSim(object):
                       'R'     : 5.0 * u.R_sun,
                       'Teff'  : 12000 * u.K,
                       'logg'  : 4.0,
-                      'metal' : 0.0,                      
+                      'MH' : 0.0,                      
             }                                    
         if source == 'dSct':
             params = {'star'  : source,
@@ -485,7 +485,7 @@ class VarSim(object):
                       'R'     : 1.20 * u.R_sun,
                       'Teff'  : 6071 * u.K,
                       'logg'  : 4.0,
-                      'metal' : 0.0,                      
+                      'MH' : 0.0,                      
             }                                    
         if source == 'gDor':
             params = {'star'  : source,
@@ -495,7 +495,7 @@ class VarSim(object):
                       'R'     : 1.20 * u.R_sun,
                       'Teff'  : 6071 * u.K,
                       'logg'  : 4.0,
-                      'metal' : 0.0,                      
+                      'MH' : 0.0,                      
             }                                    
         if source == 'roAp':
             params = {'star'  : source,
@@ -505,7 +505,7 @@ class VarSim(object):
                       'R'     : 1.20 * u.R_sun,
                       'Teff'  : 6071 * u.K,
                       'logg'  : 4.0,
-                      'metal' : 0.0,                      
+                      'MH' : 0.0,                      
             }                                    
         if source == 'RRLyr':
             params = {'star'  : source,
@@ -515,7 +515,7 @@ class VarSim(object):
                       'R'     : 1.0 * u.R_sun,
                       'Teff'  : 5500 * u.K,
                       'logg'  : 3.5,
-                      'metal' : 0.0,                      
+                      'MH' : 0.0,                      
             }                                    
         if source == 'Ceph':
             params = {'star'  : source,
@@ -525,7 +525,7 @@ class VarSim(object):
                       'R'     : 2.0 * u.R_sun,
                       'Teff'  : 7500 * u.K,
                       'logg'  : 4.0,
-                      'metal' : 0.0,                      
+                      'MH' : 0.0,                      
             }                                    
         if source == 'LPV':
             params = {'star'  : source,
@@ -535,7 +535,7 @@ class VarSim(object):
                       'R'     : 2.0 * u.R_sun,
                       'Teff'  : 7500 * u.K,
                       'logg'  : 4.5,
-                      'metal' : 0.0,                      
+                      'MH' : 0.0,                      
             }                                    
 
         # Return params in a dict
@@ -820,7 +820,7 @@ class VarSim(object):
 
         # Parsing of parameters
         if self.params_star or self.mocka:
-            names = ['source', 'spec', 'lum', 'M', 'R', 'Teff', 'logg', 'metal']
+            names = ['star', 'spec', 'lum', 'M', 'R', 'Teff', 'logg', 'MH']
             units = [1, 1, 1, u.M_sun, u.R_sun, u.K, 1, 1]
             
             # Parsing of MOCKA project (using Gaia IDs)
@@ -871,15 +871,15 @@ class VarSim(object):
             Teff = params_star['Teff']
             L    = R.value**2 * (Teff.value/self.Teff_sun)**4 * u.L_sun
         params_star.update({'L': L})
-        
+
         # Print available stellar model parameters
         if self.verbose > 1:
-            print(f"Stellar ID       : {params_star['source']}")
+            print(f"Stellar ID       : {params_star['star']}")
             print(f"Spectral type    : {params_star['spec']}")
             print(f"Luminosity class : {params_star['lum']}")
             print(f"Stellar Teff     : {params_star['Teff']:.0f}")
             print(f"Surface gravity  : {params_star['logg']:.2f} dex")
-            print(f"Stellar [M/Fe]   : {params_star['metal']:.3f} dex")
+            print(f"Stellar [M/H]    : {params_star['MH']:.3f} dex")
             print(f"Stellar radius   : {params_star['R'].value:.2f} R_sun")
             print(f"Stellar mass     : {params_star['M'].value:.2f} M_sun")
             print(f"Luminosity       : {params_star['L'].value:.2f} L_sun")
@@ -899,7 +899,7 @@ class VarSim(object):
        # Load parameters
         Teff = self.params['star']['Teff'].value
         logg = self.params['star']['logg']
-        Z    = self.params['star']['metal']
+        Z    = self.params['star']['MH']
         R    = self.params['star']['R']
         L    = self.params['star']['L']
         wvl_tele  = self.wvl_tele.to('AA').value
@@ -1045,7 +1045,7 @@ class VarSim(object):
         # Load parameters
         Teff = self.params['star']['Teff'].value
         logg = self.params['star']['logg']
-        Z    = self.params['star']['metal']
+        Z    = self.params['star']['MH']
         R    = self.params['star']['R']
         L    = self.params['star']['L']
         wvl_tele  = self.wvl_tele.to('AA').value
@@ -1110,7 +1110,7 @@ class VarSim(object):
         tran_tele = self.tra_tele        # [0,1]
         Teff  = self.params['star']['Teff'].value
         logg  = self.params['star']['logg']
-        metal = self.params['star']['metal']
+        metal = self.params['star']['MH']
 
         # Interpolate (piecewise cubic) into higher resolution grid
         grid_no  = 1000
