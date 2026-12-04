@@ -3,7 +3,7 @@ name = "platosim"
 version = "3.8.0"
 description = "PlatoSim: An end-to-end PLATO camera simulator"
 readme = "README.md"
-requires-python = ">=3.12,<3.16"
+requires-python = ">=3.12,<3.14"
 authors = [
     { name = "KU Leuven and the PlatoSim team" }
 ]
@@ -34,11 +34,12 @@ dependencies = [
 [dependency-groups]
 picsim=[
     "astroquery>=0.4.11,<0.5.0",
-    "reproject>=0.21.0",    
+    "reproject>=0.21.0",
+    "ligo-skymap>=2.5.0,<3.0.0",
 ]
 varsim=[
     "numba>=0.68.0,<0.69.0",
-    "ldtk>=1.9.1,<2.0.0",    
+    "ldtk>=1.9.1,<2.0.0",
     "batman-package>=2.5.3,<3.0.0",
     "pizzetti>=0.6.6",    
     "pandoramoon>=2.0",
@@ -58,7 +59,6 @@ platonium = [
 ]
 pipeline = [
     "cython>=3.3.0,<4.0.0",
-    "mpi4py>=4.1.2,<5.0.0",
 ]
 tools = [
     "argos>=0.4.5,<0.5.0",

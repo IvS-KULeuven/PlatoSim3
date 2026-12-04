@@ -33,7 +33,8 @@ TODO
 # File generated during building and installation:
 
 generated/version.h
-dependencies/Downloads/hdf5-1.12.0/
+dependencies/Downloads/hdf5/
+dependencies/Downloads/zlib-1.3.2/
 dependencies/Downloads/yaml-cpp/
 
 # Compile command json file for neovim LSP:
