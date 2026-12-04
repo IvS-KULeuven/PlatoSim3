@@ -1342,47 +1342,44 @@ def getDataGaps(time, quarter=range(1,9), seed=None, ofile=False, plot=False):
                 safe_event1[i] += 2*(event1[j] - event0[j])
         
     # Show figure
+    fig, ax = plt.subplots(figsize=(7.5, 3.8))
+    ax.axhline(y=0, linestyle=':', color='k')
 
-    if plot and (n_roll != 0):
-        
-        fig, ax = plt.subplots(figsize=(7.5, 3.8))
-        ax.axhline(y=0, linestyle=':', color='k')
+    for i in range(n_roll):
+        ax_roll = ax.axvspan(roll_event0[i]/ut.day(), roll_event1[i]/ut.day(),
+                             color='b', alpha=0.5)
+        if i == n_roll-1: ax_roll.set_label('Quarterly rolls')
 
-        for i in range(n_roll):
-            ax_roll = ax.axvspan(roll_event0[i]/ut.day(), roll_event1[i]/ut.day(),
-                                 color='b', alpha=0.5)
-            if i == n_roll-1: ax_roll.set_label('Quarterly rolls')
+    for i in range(n_station):
+        ax_station = ax.axvspan(station_event0[i]/ut.day(), station_event1[i]/ut.day(),
+                                color='m', alpha=0.5)
+        if i == n_station-1: ax_station.set_label('Station keeping')
 
-        for i in range(n_station):
-            ax_station = ax.axvspan(station_event0[i]/ut.day(), station_event1[i]/ut.day(),
-                                    color='m', alpha=0.5)
-            if i == n_station-1: ax_station.set_label('Station keeping')
+    # for i in range(n_wheel):
+    #     ax_wheel = ax.axvspan(wheel_event0[i]/ut.day(), wheel_event1[i]/ut.day(),
+    #                           color='g', alpha=0.5)
+    #     if i == n_wheel-1: ax_wheel.set_label('Wheel offloadings')
 
-        # for i in range(n_wheel):
-        #     ax_wheel = ax.axvspan(wheel_event0[i]/ut.day(), wheel_event1[i]/ut.day(),
-        #                           color='g', alpha=0.5)
-        #     if i == n_wheel-1: ax_wheel.set_label('Wheel offloadings')
-            
-        for i in range(n_jitter):
-            ax_jitter = ax.axvspan(jitter_event0[i]/ut.day(), jitter_event1[i]/ut.day(),
-                                   color='orange', alpha=0.5)
-            if i == n_jitter-1: ax_jitter.set_label('Loss of fine guidance')
+    for i in range(n_jitter):
+        ax_jitter = ax.axvspan(jitter_event0[i]/ut.day(), jitter_event1[i]/ut.day(),
+                               color='orange', alpha=0.5)
+        if i == n_jitter-1: ax_jitter.set_label('Loss of fine guidance')
 
-        for i in range(n_safe):
-            ax_safe = ax.axvspan(safe_event0[i]/ut.day(), safe_event1[i]/ut.day(),
-                                 color='r', alpha=0.5)
-            if i == n_safe-1: ax_safe.set_label('Safe mode events')
+    for i in range(n_safe):
+        ax_safe = ax.axvspan(safe_event0[i]/ut.day(), safe_event1[i]/ut.day(),
+                             color='r', alpha=0.5)
+        if i == n_safe-1: ax_safe.set_label('Safe mode events')
 
-        # Labels
-        ax.set_xlabel("Time [days]")
-        ax.set_ylabel("Arb.")
-        ax.legend(ncol=2, loc="center", bbox_to_anchor=(0.5, 1.4))
+    # Labels
+    ax.set_xlabel("Time [days]")
+    ax.set_ylabel("Arb.")
+    ax.legend(ncol=2, loc="center", bbox_to_anchor=(0.5, 1.4))
 
-        # Layout
-        ax.set_yticklabels([])
-        ax.set_xlim(time[0]/ut.day(), time[-1]/ut.day()+2)
-        ax.set_ylim(-1,1)
-        plt.tight_layout()
+    # Layout
+    ax.set_yticklabels([])
+    ax.set_xlim(time[0]/ut.day(), time[-1]/ut.day()+2)
+    ax.set_ylim(-1,1)
+    plt.tight_layout()
 
     # Show plot
     if plot: plt.show()
