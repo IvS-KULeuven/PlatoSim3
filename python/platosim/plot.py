@@ -1277,7 +1277,7 @@ def plotPlatoFOV(pointingField, system="galactic", fovSize=29,
     # ligo.skymap registers the sky projections used below ('astro degrees zoom', ...).
     # It is only installed with the picsim dependency group.
     try:
-        import ligo.skymap.plot  # noqa: F401
+        import platosim.skymap
     except ImportError as error:
         raise ImportError("plotPlatoFOV() needs the package ligo.skymap: install the picsim "
                           "dependency group (e.g. uv sync --group picsim)") from error
