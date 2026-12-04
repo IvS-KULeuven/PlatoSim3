@@ -121,9 +121,6 @@ class PicSim(object):
                     (args.dist not in [30, 45, 60])):
                     errorcode('error', 'Not a valid contaminant-to-target distance! ' +
                               'Use {30, 45, 60} arcsec')
-                elif (args.pic[0][2] in ['tLOPS2']) and (args.dist > 60):
-                    errorcode('error', 'Maximum contaminant-to-target distance exceeded! ' +
-                              'Use dist <= 60 arcsec')
             # For Simbad any value is accepted
             self.disConLimit = args.dist
         
@@ -333,8 +330,8 @@ General notes:
             # Prefix name of output files
             self.outputPrefix = 'starcat'
             if self.pic:    self.outputPrefix += '_'      + self.pic
-            if self.sample: self.outputPrefix += '_'      + self.sample
             if self.field:  self.outputPrefix += '_'      + self.field
+            if self.sample: self.outputPrefix += '_'      + self.sample            
             if self.group:  self.outputPrefix += '_Group' + str(self.group)
             if self.ncams:  self.outputPrefix += '_Ncam'  + f'{self.ncams:0=2d}'
             if self.inputFiles is not None: self.outputPrefix += '_NewCat'
