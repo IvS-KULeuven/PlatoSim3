@@ -121,9 +121,6 @@ class PicSim(object):
                     (args.dist not in [30, 45, 60])):
                     errorcode('error', 'Not a valid contaminant-to-target distance! ' +
                               'Use {30, 45, 60} arcsec')
-                elif (args.pic[0][2] in ['tLOPS2']) and (args.dist > 60):
-                    errorcode('error', 'Maximum contaminant-to-target distance exceeded! ' +
-                              'Use dist <= 60 arcsec')
             # For Simbad any value is accepted
             self.disConLimit = args.dist
         
@@ -333,8 +330,8 @@ General notes:
             # Prefix name of output files
             self.outputPrefix = 'starcat'
             if self.pic:    self.outputPrefix += '_'      + self.pic
-            if self.sample: self.outputPrefix += '_'      + self.sample
             if self.field:  self.outputPrefix += '_'      + self.field
+            if self.sample: self.outputPrefix += '_'      + self.sample            
             if self.group:  self.outputPrefix += '_Group' + str(self.group)
             if self.ncams:  self.outputPrefix += '_Ncam'  + f'{self.ncams:0=2d}'
             if self.inputFiles is not None: self.outputPrefix += '_NewCat'
@@ -449,7 +446,8 @@ General notes:
             if self.sample == 'tPIC':
                 df = df[df.source & 4 == 4]
             elif self.sample == 'P1':
-                df = df[df.tPIC & 1 == 1]
+                # Exclude P2 (being a subsample of P1)
+                df = df[(df.tPIC & 1 == 1) & (df.tPIC & 2 == 0)]
             elif self.sample == 'P2':
                 df = df[df.tPIC & 2 == 2]
             elif self.sample == 'P5':
@@ -835,11 +833,12 @@ General notes:
         self.outputPrefixCon = self.outputPrefix + '_contaminants.ftr'
 
         # Save either a PlatoSim (ascii) or a PLATOnium (feather) catalogue
-        if self.saveAscii:
-            self.outputFileCat = self.outputDir / f'{self.outputPrefix}.txt'
-        else:
-            self.outputFileTar = self.outputDir / self.outputPrefixTar
-            self.outputFileCon = self.outputDir / self.outputPrefixCon
+        if self.outputDir is not None:
+            if self.saveAscii:
+                self.outputFileCat = self.outputDir / f'{self.outputPrefix}.txt'
+            else:
+                self.outputFileTar = self.outputDir / self.outputPrefixTar
+                self.outputFileCon = self.outputDir / self.outputPrefixCon
 
         
     def querySimbad(self):
@@ -874,13 +873,13 @@ General notes:
             print(self.df)
             print(f'\nCatalogue for {self.simbad} contaminants:')
             print(self.dc)
-            
+
         # Plot if requested
         if self.plot:
             c = 'yellow'
             cat = SkyCoord(self.df.ra, self.df.dec, frame='icrs', unit=u.deg)
             if cat.galactic.b < 0:
-                self.pic   = 'PIC210'
+                self.pic   = 'PIC220'
                 self.field = 'LOPS2'
             else:
                 self.pic   = 'PIC200'
@@ -889,7 +888,8 @@ General notes:
             fig, ax = pt.drawStarsInSkyAitoff(self.df.ra, self.df.dec, color=c, ms=50)
             plt.show()
             # Plot Zoom-in on FOV
-            fig, ax = pt.plotPlatoFOV(self.field, ncamStars=True, clabel=r'$P$ [mag]', s=150, lw=0.3)
+            fig, ax = pt.plotPlatoFOV(self.field, ncamMap=self.pic, ncamStars=True,
+                                      clabel=r'$P$ [mag]', s=150, lw=0.3)
             ax.scatter(cat.ra.deg, cat.dec.deg, marker='o', c=c, ec='k',
                        transform=ax.get_transform('icrs'), s=150)
             plt.show()
@@ -941,12 +941,13 @@ General notes:
 
         # Arguments for GaiaDR3 star query        
         self.field    = args.vizier
+        self.pointing = args.pointing
         self.bright   = args.yale_stars
         self.stellar  = args.gaia_stellar
         self.variable = args.gaia_variable
         self.quasar   = args.gaia_quasar
         self.fcam     = args.fcam
-        
+
         # Magnitude limits
         if args.mag_min is None:
             self.mag_min = 0
@@ -957,12 +958,6 @@ General notes:
         else:
             self.mag_max = args.mag_max
             
-        # Check if output folder exist
-        if self.outputDir:
-            self.filename = self.outputDir / f'starcat_GaiaDR3_{self.field}'
-        else:
-            errorcode('error', 'Option --vizier needs a output destination!')
-
         # Check for inconsitent query
         if self.bright and self.stellar:
             errorcode('error', 'Flags "yale_stars" and "gaia_astro" cannot be parsed at once!')
@@ -971,9 +966,12 @@ General notes:
         self.rGroup = 19.0                       # Max radius to query stars within a group
         self.cGroup = 9.2                        # Diagonal opening angle of groups
         self.aGroup = np.sqrt(self.cGroup**2/2)  # Horizontal/vertical opening angle of group
-        
-        # Get pointing of platform [rad] 
-        self.alpha, self.delta, self.kappa = ut.getPointingField(self.field, unit='rad')
+
+        # Get pointing of platform [rad]
+        if self.pointing is not None:
+            self.alpha, self.delta, self.kappa = np.deg2rad(self.pointing[0])
+        else:
+            self.alpha, self.delta, self.kappa = ut.getPointingField(self.field, unit='rad')
 
         # Find the camera group pointings [rad]
         raGroups, decGroups = rf.getCameraGroupCoordinates(self.alpha, self.delta, self.kappa)
@@ -1050,6 +1048,7 @@ General notes:
         plt.show()
 
         # PLOT GRID IN EQUATORIAL COORDINATES
+        import platosim.skymap
         fig = plt.figure(figsize=(7,7))
         # Plot the grid points on the sky
         platform = SkyCoord(np.rad2deg(self.alpha), np.rad2deg(self.delta),
@@ -1089,11 +1088,19 @@ General notes:
         Authors: Juan Cabrera & Nicholas Jannsen
         https://www.cosmos.esa.int/web/gaia-users/archive/programmatic-access
         """
-        self.flag_combine = True
+        # Check if output folder exist
+        if self.outputDir:
+            self.filename = self.outputDir / f'starcat_GaiaDR3_{self.field}'
+        else:
+            if self.verbose > 0:
+                errorcode('error', 'Option --vizier needs a output destination!')
+            else:
+                exit()
+        
+        # QUERY CATALOGUE
+
         # Load module here to allow offline usage of --pic
         import platosim.starquery as sq
-
-        # QUERY CATALOGUE
         
         # Check if catalogue already exist
         starcat = Path(self.outputDir) / f'starcat_GaiaDR3_{self.field}_group1.ftr'
@@ -1104,7 +1111,7 @@ General notes:
                 print(f'Adding stellar  columns: {self.stellar}')
                 print(f'Adding variable columns: {self.variable}')
                 print(f'Adding quasar   columns: {self.quasar}')
-                print(f'\nQuery Gaia DR3 for G-magnitudes: {self.mag_min} - {self.mag_max}')
+                print(f'\nQuery Gaia DR3 for Gmag in [{self.mag_min}, {self.mag_max}]')
 
             # Query stars within the FOV of each grid
             for i in tqdm(range(len(self.raGrid)), bar_format=ut.tqdmBar()):
@@ -1117,7 +1124,7 @@ General notes:
                 # Concatenate catalogue
                 if i == 0: df = df0
                 else:      df = pd.concat([df, df0])
-
+                print(df0)
             # Remove duplicate stars (from overlapping grid)
             df = df.drop_duplicates(subset=['source_gaia_dr3'])
             if self.verbose > 1:
@@ -1171,6 +1178,7 @@ General notes:
         # CREATE FINAL CATALOGUE
 
         # Run PLATOnium simulations to create final catalogue
+        self.flag_combine = True
         if self.flag_combine:
             if self.verbose > 1:
                 print(f'\nRunning PLATOnium to find stars within the focal plane')
@@ -1339,10 +1347,12 @@ bad_group.add_argument('--simbad',      type=str, metavar='NAME', help='Simbad t
 bad_group.add_argument('--pipe_sample', type=str, metavar='INT',  help='PLATO sample for platonium pipeline processing [P1, P2, P4, P5]')
 bad_group.add_argument('--pipe_field',  type=str, metavar='INT',  help='PLATO fields for platonium pipeline processing [LOPS2, LOPN1]')
 
-viz_group = parser.add_argument_group('VIZIER QUERY (PLATO FOV)')
-viz_group.add_argument('--vizier', type=str,   metavar='FIELD', help='PLATO pointing field')
-viz_group.add_argument('--mag_min', type=float, metavar='MAG',  help='Min magnitude to query (Default: 0 mag)')
-viz_group.add_argument('--mag_max', type=float, metavar='MAG',  help='Max magnitude to query (Default: 15 mag)')
+viz_group = parser.add_argument_group('VIZIER QUERY (PLATO FOOTPRINT)')
+viz_group.add_argument('--vizier',   type=str,   metavar='FIELD', help='PLATO pointing field [LOPS2, LOPN1, custom]')
+viz_group.add_argument('--pointing', type=float, nargs=3, action='append', metavar=('alpha', 'delta', 'kappa'),
+                       help='Pointing coordinates [Align with Galactic plane: kappa={S=13.9947, N=-13.9947}]')
+viz_group.add_argument('--mag_min',  type=float, metavar='MAG',  help='Min magnitude to query (Default: 0 mag)')
+viz_group.add_argument('--mag_max',  type=float, metavar='MAG',  help='Max magnitude to query (Default: 15 mag)')
 viz_group.add_argument('--yale_stars',    action='store_true',  help='Flag to add the Yale bright stars catalogue')
 viz_group.add_argument('--gaia_stellar',  action='store_true',  help='Flag to add stellar parameters to catalogue')
 viz_group.add_argument('--gaia_variable', action='store_true',  help='Flag to add variabe parameters to catalogue')

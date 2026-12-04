@@ -1636,7 +1636,7 @@ class PLATOnium(object):
                                outputDir=self.platosimInputDir,
                                server='plato')
 
-        if self.quarter == 1 and int(self.df0['CCD']) == 1:
+        if self.quarter == 1 and int(self.df0['CCD'].iloc[0]) == 1:
             os.system(f'cp {spiralFileBase} {spiralFileQuarterN}')
         else:
             # Load file
@@ -2291,7 +2291,7 @@ parser.add_argument('-v', '--verbose', metavar='NR', type=int, help='Verbosity l
 man_group = parser.add_argument_group('MANDATORY PARAMETERS')
 man_group.add_argument('starID',   type=int, help='Star ID in target list (or CCD in [1, 2, 3, 4] using --fullframe)')
 man_group.add_argument('groupID',  type=int, help='Camera group ID [1, 2, 3, 4, 5] (F-CAM = 5)')
-man_group.add_argument('cameraID', type=int, help='N-CAM in [1, 2, 3, 4, 5, 6]; F-CAM in [1, 2]')
+man_group.add_argument('cameraID', type=int, help='N-CAM in [1, 2, 3, 4, 5, 6]; F-CAM in [Blue:1, Red:2]')
 man_group.add_argument('quarter',  type=int, help='Mission quarter in [1, 2, 3, 4, ..]')
 
 rec_group = parser.add_argument_group('RECOMMENTED PARAMETERS')
@@ -2313,7 +2313,7 @@ out_group.add_argument('--compress',   action='store_true',      help='Flag to c
 out_group.add_argument('--saveplot',   action='store_true',      help='Flag to save any plot produced')
 
 sim_group = parser.add_argument_group('SIM PARAMETERS')
-sim_group.add_argument('--field',         metavar='LOP',  type=str,   help='PLATO pointing field [tLOPS2, LOPS2, LOPN1, SPF, NPF]')
+sim_group.add_argument('--field',         metavar='LOP',  type=str,   help='PLATO pointing field [LOPS2, LOPN1, SPF, NPF]')
 sim_group.add_argument('--cadence',       metavar='SEC',  type=float, help='Cadence for each exposure (default: 25 seconds)')
 sim_group.add_argument('--tdur',          metavar='DAY',  type=float, help='Duration of shortened quarter time series [days]')
 sim_group.add_argument('--bdur',          metavar='DAY',  type=float, help='Duration of time to start qurter simulation [days]')

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-
 """
 Python module containing astro-query functions used by picsim.py.
 
-NOTE This class needs the Poetry install: 
-     >> poetry install --with platonium 
+NOTE This class needs the uv install: 
+     >> uv sync --group picsim
 """
 
 # Built-in
@@ -13,6 +12,7 @@ import sys
 import glob
 import math
 import time
+import signal
 import inspect
 import pathlib
 import http.client as httplib
@@ -35,9 +35,9 @@ from prettytable import PrettyTable
 from scipy.ndimage import median_filter
 
 # PLATOnium extra
-from astroquery.simbad   import Simbad
-from astroquery.mast     import Catalogs
-from astroquery.gaia     import Gaia
+from astroquery.simbad import Simbad
+from astroquery.mast   import Catalogs
+from astroquery.gaia   import Gaia
 
 # PlatoSim functions
 import platosim.utilities as ut
@@ -100,6 +100,28 @@ def _fetch_gaia_columns(flag_stellar, flag_variable, flag_quasar):
     # Return columns
     return ','.join(columns)
 
+
+def _fetch_simbad_mirror():
+    """Fix to fetch data from CDS/Simbad mirror site.
+    Resource: https://cds.unistra.fr/
+    """
+    simbad = Simbad()
+    simbad.server = "simbad.harvard.edu"
+    return simbad
+
+
+def _submit_simbad_query(source, wait=5):
+    """Function to query source in Simbad database.
+    """
+    # Fetch Simbad mirror and query object
+    simbad = _fetch_simbad_mirror()
+    result_table = simbad.query_object(source)
+
+    # Check and return table
+    if result_table is None:
+        raise LookupError(f"No Simbad results for {source} (check if name exist on Simbad)..")
+    else:
+        return result_table
 
 
 def _submit_gaia_query(query, ofile=False):
@@ -180,7 +202,6 @@ def _submit_gaia_query(query, ofile=False):
     return df
 
 
-
 def _rename_columns(df, flag_stellar, flag_variable, flag_quasar):
     """ Function to rename common column names.
     """
@@ -200,7 +221,6 @@ def _rename_columns(df, flag_stellar, flag_variable, flag_quasar):
     df.source_gaia_dr3 = df.source_gaia_dr3.astype(np.int64)
     
     # Change base on columns flag
-   
     if flag_stellar:
         df = df.rename(columns={
             'mh_gspphot': 'mh',
@@ -224,12 +244,11 @@ def _rename_columns(df, flag_stellar, flag_variable, flag_quasar):
             'spectraltype_esphs': 'spec',
             'evolstage_flame': 'evol',
         })
-    
         # Round Teff column
         df = df.fillna(-1)
         df = df.astype({'Teff':int, 'Teff_low':int, 'Teff_upp':int})
         df = df.replace({-1:np.nan})
-
+        
     if flag_variable:
         df = df.rename(columns={
             'phot_variable_flag': 'variable',
@@ -250,7 +269,6 @@ def _rename_columns(df, flag_stellar, flag_variable, flag_quasar):
             'redshift_qsoc_lower': 'z_lower',
             'redshift_qsoc_upper': 'z_upper',            
         })
-        
         # Replace upper/lower error with redshift uncertainty
         dex = df.columns.get_loc('z') + 1
         df.insert(dex, 'z_err', np.abs(df.z_upper - df.z_lower) / df.z)
@@ -284,7 +302,7 @@ def ticQuery(star, radius=2, Vmax=18, outFile=None):
         it is not removed by the Vmax cut.
     """
     # Get the coordinates of the star from Simbad
-    result_table = Simbad.query_object(star)
+    result_table = _submit_simbad_query(star)
     if result_table is None:
         raise ValueError(f"Could not find {star} in Simbad.")
     ra = result_table["RA"][0]
@@ -325,7 +343,7 @@ def gaiaQuery(star):
         The Gaia DR2 ID of the star.
     """
     # Query for target star
-    result_table = Simbad.query_objectids(star)
+    result_table = _submit_simbad_query(star)
     if result_table is None:
         raise LookupError(f"No Simbad results for {star} (probably not a star)")
 
@@ -338,7 +356,7 @@ def gaiaQuery(star):
 
 
 
-def simbadQuery(star, radius=60, maglim=21):
+def simbadQuery(source, radius=60, maglim=21):
     """Query Gaia for a named star and return the Gaia DR2 ID.
 
     Parameters
@@ -355,17 +373,13 @@ def simbadQuery(star, radius=60, maglim=21):
     gaia_id : int
         The Gaia DR2 ID of the star.
     """
-    # Qucik check that target star exist
-    result_table = Simbad.query_objectids(star)
-    if result_table is None:
-        raise LookupError(f"No Simbad results for {star} (check if name exist on Simbad)..")
-
     # Fetch the equatorial coordinates
-    #Simbad.reset_votable_fields()
-    table = Simbad.query_object(star, wildcard=False)
+    table = _submit_simbad_query(source)
+
+    # Fetch coordinates
     ra_source, dec_source = table['ra'][0], table['dec'][0]
 
-    # Convert radius to from arcsec to deg
+    # Convert radius [arcsec -> deg]
     radius /= 3600.
 
     # Launch Gaia query     
