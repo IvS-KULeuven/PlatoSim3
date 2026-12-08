@@ -633,8 +633,11 @@ void Detector::updateParameters(double time)
         radiationSmearingMap.resize(numRowsSmearingMap, numColumnsPixelMap);
         radiationSmearingMap.fill(1.0);
         numberOfOccupiedTrapsPixelMap = arma::zeros<arma::Mat<float>>(numTrapSpecies, numColumnsPixelMap);
-        numberOfOccupiedTrapsSmearingMap = arma::zeros<arma::Mat<float>>(numTrapSpecies, numColumnsPixelMap);
 
+        // Constant trap density: a charge packet from CCD row r crosses r + 1 pixels of mean density
+
+        const arma::Col<float> numPixelsCrossed = arma::regspace<arma::Col<float>>(1, numRows);
+        crossedRadiationMap = arma::repmat(numPixelsCrossed, 1, numColumnsPixelMap);
     }
     else if (CTImodel == "Short2013FromFile")
     {
@@ -643,7 +646,6 @@ void Detector::updateParameters(double time)
         radiationSmearingMap.resize(numRowsSmearingMap, numColumnsPixelMap);
         radiationSmearingMap.fill(1.0);
 	    numberOfOccupiedTrapsPixelMap = arma::zeros<arma::Mat<float>>(numTrapSpecies, numColumnsPixelMap);
-        numberOfOccupiedTrapsSmearingMap = arma::zeros<arma::Mat<float>>(numTrapSpecies, numColumnsPixelMap);
     }
     else
     {
@@ -794,15 +796,54 @@ void Detector::readCTIinputFile(string ctiInputFile)
     arma::Mat<float> map(numRows, numColumns);
     CTIFile.readArray("/", "radiationMap", map);
 
+    if ((map.n_rows != numRows) || (map.n_cols != numColumns))
+    {
+        CTIFile.close();
+        throw ConfigurationException("Detector: the radiationMap in the CTI input file " + ctiInputFile + " is "
+                                     + to_string(map.n_rows) + " x " + to_string(map.n_cols) + " pixels, but should have the size of the CCD ("
+                                     + to_string(numRows) + " x " + to_string(numColumns) + ")");
+    }
+
     // Rescale the radiation map so that it has mean = 1, and only keep the part relevant to subfield we're interested in.
 
-    radiationMap.resize(numRowsPixelMap, numColumnsPixelMap);
+    map /= arma::mean(arma::mean(map));
     radiationMap = map.submat(subFieldZeroPointRow, subFieldZeroPointColumn, subFieldZeroPointRow+numRowsPixelMap-1, subFieldZeroPointColumn+numColumnsPixelMap-1);
-    radiationMap /= arma::mean(arma::mean(map));
+
+    // The charge packets cross the pixels below them along the entire column, also outside the subfield
+
+    computeCrossedRadiationMap(map);
 
     // That's it!
 
     CTIFile.close();
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Sum the normalized radiation map along each column of the subfield, from the readout register
+ *         (CCD row 0) up to every CCD row. A charge packet that starts in CCD row r crosses the pixels of
+ *         rows r, r-1, ..., 0 during the readout, so it crosses crossedRadiationMap(r, column) times the
+ *         mean trap density of a species [traps]. The over-scan rows cross the whole column, i.e. row numRows - 1.
+ *
+ * \param fullMap: Normalized radiation map of the entire CCD (numRows x numColumns, mean 1)
+ *
+ * \post crossedRadiationMap: numRows x numColumnsPixelMap
+ */
+
+void Detector::computeCrossedRadiationMap(const arma::Mat<float> &fullMap)
+{
+    // Only the columns of the subfield matter: the charge moves along the columns during the parallel readout.
+    // Accumulate in double for precision, then store as float.
+
+    const arma::Mat<double> columns = arma::conv_to<arma::Mat<double>>::from(
+        fullMap.cols(subFieldZeroPointColumn, subFieldZeroPointColumn + numColumnsPixelMap - 1));
+
+    crossedRadiationMap = arma::conv_to<arma::Mat<float>>::from(arma::cumsum(columns, 0));
 }
 
 

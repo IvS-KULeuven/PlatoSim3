@@ -335,8 +335,10 @@ class Detector: public HDF5Writer
         HDF5File CTIFile;                        // Input CTI file with the trap density maps, contains the info below.
         arma::Mat<float> radiationMap;           // Normalized radiation map for the subfield under consideration [p+ / s]
         arma::Mat<float> radiationSmearingMap;   // Normalized radiation map for the smearing map under consideration [p+ / s]
-        arma::Mat<float> numberOfOccupiedTrapsPixelMap;      // Number of occupied traps in the Short2013 CTI model, when specified in ...
-        arma::Mat<float> numberOfOccupiedTrapsSmearingMap;   // ... a file, to allow a for spatially varying trap density.
+        arma::Mat<float> crossedRadiationMap;    // For each CCD row (rows) and subfield column (columns): the normalized radiation map summed
+                                                 // over CCD rows 0..row, i.e. over all pixels a charge packet from that row crosses during the
+                                                 // readout. Times the mean trap density, it gives the number of traps crossed [traps]
+        arma::Mat<float> numberOfOccupiedTrapsPixelMap;      // Number of occupied traps in the Short2013 CTI model
         static const unsigned int numCTIBufferRows = 500;  // Nr of CCD rows below the subfield that are simulated to set the trap occupancy
         arma::Row<float> openShutterSmearingPerColumn;     // Open-shutter smearing of the current exposure, for each column [e-]
         double meanDarkSignalPixelMap;           // Mean dark signal in the pixel map for the current exposure [e-]
@@ -428,6 +430,7 @@ class Detector: public HDF5Writer
         TemperatureGenerator &temperatureGenerator;
 
         void readCTIinputFile(string ctiInputFile);
+        void computeCrossedRadiationMap(const arma::Mat<float> &fullMap);
 };
 
 arma::Mat<uint16_t> floatToUint(arma::Mat<float> &A, string mapName);
