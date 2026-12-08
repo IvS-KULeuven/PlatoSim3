@@ -630,9 +630,6 @@ void Detector::updateParameters(double time)
         meanTrapDensityEOL      = configParam.getDoubleVector("CCD/CTI/Short2013/TrapDensity/EOL");
         radiationMap.resize(numRowsPixelMap, numColumnsPixelMap);
         radiationMap.fill(1.0);
-        radiationSmearingMap.resize(numRowsSmearingMap, numColumnsPixelMap);
-        radiationSmearingMap.fill(1.0);
-        numberOfOccupiedTrapsPixelMap = arma::zeros<arma::Mat<float>>(numTrapSpecies, numColumnsPixelMap);
 
         // Constant trap density: a charge packet from CCD row r crosses r + 1 pixels of mean density
 
@@ -643,9 +640,6 @@ void Detector::updateParameters(double time)
     {
         string ctiInputFile = configParam.getAbsoluteFilename("CCD/CTI/Short2013FromFile/CTIFileName");
         readCTIinputFile(ctiInputFile);
-        radiationSmearingMap.resize(numRowsSmearingMap, numColumnsPixelMap);
-        radiationSmearingMap.fill(1.0);
-	    numberOfOccupiedTrapsPixelMap = arma::zeros<arma::Mat<float>>(numTrapSpecies, numColumnsPixelMap);
     }
     else
     {
@@ -2262,15 +2256,12 @@ void Detector::applyCTI()
     else if (CTImodel == "Short2013")
     {
         Log.info("Detector: applying Short et al. (2013) CTI model with a constant trap density");
-        applyShort2013CTImodel("pixelMap");
-        applyShort2013CTImodel("smearingMap");
+        applyShort2013CTImodel();
     }
     else if (CTImodel == "Short2013FromFile")
     {
         Log.info("Detector: applying Short et al. (2013) CTI model with CTI info from file");
-        applyShort2013CTImodel("pixelMap");
-        applyShort2013CTImodel("smearingMap");
-
+        applyShort2013CTImodel();
     }
 }
 
@@ -2825,59 +2816,15 @@ void Detector::transferRowShort2013(arma::Row<float> &charge, const arma::Row<do
 
 
 /**
- * \brief: Apply the effect of the charge-transfer inefficiency to the map,
- *         using the model described in Short et al., MNRAS 430, 3078-3085 (2013).
- *         Only parallel readout is taken into account here.
+ * \brief: Compute the parameters of the Short et al. (2013) CTI model that are the same for all rows of
+ *         the current readout: the trap density at the current time, the capture parameter alpha of
+ *         Eq. (23), and the fraction of the occupied traps that release during one line transfer.
  *
- * \note The readout register is assumed to be right next to row [0] of the pixel map.
- *       The map needs to be in [e-], not in [ADU]
- *
- * \pre Pixel unit in the pixel map: [electrons].
- * \pre Pixel unit in the smearing map: [electrons].
- * \pre No bias register map, unless cosmics have been added to it.
- *
- * \post Pixel unit in the pixel map: [electrons].
- * \post Pixel unit in the smearing map: [electrons].
- * \post No bias register map, unless cosmics have been added to it.
+ * \return The parameters, for each trap species
  */
 
-void Detector::applyShort2013CTImodel(string map)
+Detector::Short2013Parameters Detector::getShort2013Parameters()
 {
-    int numColumnsCTI;
-    int numRowsCTI;
-    int zeroPointRow;
-
-    arma::Mat<float> *matMap    = nullptr;
-    arma::Mat<float> *radiation = nullptr;
-    arma::Mat<float> *numberOfOccupiedTraps = nullptr;
-
-    // Configure for the different maps
-
-    if (map == "pixelMap")
-    {
-        numRowsCTI = numRowsPixelMap;
-        numColumnsCTI = numColumnsPixelMap;
-        zeroPointRow = subFieldZeroPointRow;
-        matMap = &pixelMap;
-        radiation = &radiationMap;
-        numberOfOccupiedTraps  = &numberOfOccupiedTrapsPixelMap;
-    }
-    else if (map == "smearingMap")
-    {
-        numRowsCTI = numRowsSmearingMap;
-        numColumnsCTI = numColumnsPixelMap;
-        zeroPointRow = 4510;
-        matMap = &smearingMap;
-        radiation = &radiationSmearingMap;
-        numberOfOccupiedTraps = &numberOfOccupiedTrapsPixelMap;
-        *numberOfOccupiedTraps = (*numberOfOccupiedTraps) / ( ((float)subFieldZeroPointRow + (float)numRowsPixelMap) / 4511.);
-    } else
-    {
-      return;
-    }
-
-
-
     // Compute the maximum geometrical volume that electrons can occupy within a pixel.
     // I.e. the volume of the electron cloud when the capacity of the full well is maxed out.
     // E.g if the pixel size is 18 micron, then the volume is 18e-6 * 18e-6 * 1.e-6 / 2.0
@@ -2894,145 +2841,161 @@ void Detector::applyShort2013CTImodel(string map)
     const double effectiveElectronMass = 0.5 * Constants::FREEELECTRONMASS;                                  // me [kg]
     const double thermalVelocity = sqrt(3.0 * Constants::KBOLTZMANN * temperature / effectiveElectronMass);  // vt [m/s]
 
-    // Arrays to keep track of the trapdensity and the number of occupied traps in a row
+    Short2013Parameters parameters;
+    parameters.trapDensity.resize(numTrapSpecies);
+    parameters.alpha.resize(numTrapSpecies);
+    parameters.releaseFraction.resize(numTrapSpecies);
 
-    arma::Row<float> trapDensity(numColumnsCTI);
-
-    // Arrays to keep track of the captured and released electrons, for each column in a particular row.
-
-    arma::Row<float> numberOfCapturedElectrons(numColumnsCTI);                                             // Nc
-    arma::Row<float> numberOfReleasedElectrons(numColumnsCTI);                                             // Nr
-
-    arma::Row<float> alpha(numTrapSpecies, arma::fill::zeros);
-    arma::Row<float> gamma(numColumnsCTI, arma::fill::zeros);
-
-    // Eq. (23) of Short et al. 2013
-
-    for (int ispecies = 0; ispecies < numTrapSpecies; ispecies++)
+    for (unsigned int species = 0; species < numTrapSpecies; species++)
     {
-        alpha(ispecies) = dwellTime * trapCaptureCrossSection[ispecies] * thermalVelocity * pow(fullWellSaturationLimit, beta) 
-                            / (2.0 * maxVolumePerPixel);
-    }
+        // Interpolate between the BOL and EOL to get the trap density corresponding to the current `internalTime`
 
-    // The traps at the start of the pixel map are in the state left by the rows below the subfield.
-    // Simulate the last of those rows. They contain the background and, if included, the stars along
-    // the columns of the subfield. Rows that are not exposed only have dark signal.
+        parameters.trapDensity[species] = meanTrapDensityBOL[species]
+                                          + (meanTrapDensityEOL[species] - meanTrapDensityBOL[species]) * internalTime / missionDuration;
 
-    if (map == "pixelMap")
-    {
-        vector<double> bufferTrapDensity(numTrapSpecies);
-        vector<double> bufferAlpha(numTrapSpecies);
-        vector<double> bufferReleaseFraction(numTrapSpecies);
+        // Eq. (23) of Short et al. (2013)
 
-        for (int ispecies = 0; ispecies < numTrapSpecies; ispecies++)
-        {
-            bufferTrapDensity[ispecies] = meanTrapDensityBOL[ispecies]
-                                          + (meanTrapDensityEOL[ispecies] - meanTrapDensityBOL[ispecies]) * internalTime / missionDuration;
-            bufferAlpha[ispecies] = dwellTime * trapCaptureCrossSection[ispecies] * thermalVelocity * pow(fullWellSaturationLimit, beta)
+        parameters.alpha[species] = dwellTime * trapCaptureCrossSection[species] * thermalVelocity * pow(fullWellSaturationLimit, beta)
                                     / (2.0 * maxVolumePerPixel);
-            bufferReleaseFraction[ispecies] = 1.0 - exp(-dwellTime / releaseTime[ispecies]);
-        }
 
-        const arma::Row<float> background = estimateBackgroundPerColumn();
-        const arma::Row<float> darkSignal(numColumnsPixelMap, arma::fill::value(static_cast<float>(meanDarkSignalPixelMap)));
-        const unsigned int firstBufferRow = (subFieldZeroPointRow > numCTIBufferRows) ? subFieldZeroPointRow - numCTIBufferRows : 0;
-
-        const bool addColumnStars = includesColumnStarsForCTI() && (columnStarMap.n_rows > 0)
-                                    && (columnStarMapFirstRow <= (int)firstBufferRow)
-                                    && (columnStarMapFirstRow + (int)columnStarMap.n_rows >= (int)subFieldZeroPointRow);
-
-        numberOfOccupiedTraps->zeros();
-
-        for (unsigned int ccdRow = firstBufferRow; ccdRow < subFieldZeroPointRow; ccdRow++)
-        {
-            const arma::Row<double> crossedRows(numColumnsPixelMap, arma::fill::value(static_cast<double>(ccdRow + 1)));
-            arma::Row<float> charge = (ccdRow < firstRowExposed) ? darkSignal : background;
-
-            if (addColumnStars && (ccdRow >= firstRowExposed))
-            {
-                charge += columnStarMap.row(ccdRow - columnStarMapFirstRow);   // [e-]
-                charge = arma::clamp(charge, 0.0f, static_cast<float>(fullWellSaturationLimit));
-            }
-
-            transferRowShort2013(charge, crossedRows, bufferTrapDensity, bufferAlpha, bufferReleaseFraction, *numberOfOccupiedTraps);
-        }
+        parameters.releaseFraction[species] = 1.0 - exp(-dwellTime / releaseTime[species]);
     }
 
-    // Loop over all rows of the pixel/smearing Map.
-    // For each row, the computations are done for all columns simultaneously.
+    return parameters;
+}
 
-    for (int irow= 0; irow < numRowsCTI; irow++)
+
+
+
+
+
+
+/**
+ * \brief: Transfer the CCD rows [firstCcdRow, endCcdRow), which are not simulated pixel by pixel, to set the
+ *         trap occupancy for the rows that follow them in the readout. They contain the background and, where
+ *         columnStarMap covers them, the stars along the columns of the subfield. Rows that are not exposed
+ *         only have dark signal.
+ *
+ * \param firstCcdRow:   First CCD row to transfer
+ * \param endCcdRow:     CCD row after the last one to transfer
+ * \param parameters:    Parameters of the Short et al. (2013) model, see getShort2013Parameters()
+ * \param occupiedTraps: Occupied traps per species (rows) and column (columns), updated by this function
+ */
+
+void Detector::transferBufferRowsShort2013(unsigned int firstCcdRow, unsigned int endCcdRow,
+                                           const Short2013Parameters &parameters, arma::Mat<float> &occupiedTraps)
+{
+    if (firstCcdRow >= endCcdRow)
+        return;
+
+    const arma::Row<float> background = estimateBackgroundPerColumn();
+    const arma::Row<float> darkSignal(numColumnsPixelMap, arma::fill::value(static_cast<float>(meanDarkSignalPixelMap)));
+
+    for (unsigned int ccdRow = firstCcdRow; ccdRow < endCcdRow; ccdRow++)
     {
-        // Loop over all trap species
-        for (int ispecies = 0; ispecies < numTrapSpecies; ispecies++)
+        arma::Row<float> charge = (ccdRow < firstRowExposed) ? darkSignal : background;
+
+        // Add the stars along the columns, for the rows on columnStarMap
+
+        const int mapRow = (int)ccdRow - columnStarMapFirstRow;
+
+        if (includesColumnStarsForCTI() && (ccdRow >= firstRowExposed) && (mapRow >= 0) && (mapRow < (int)columnStarMap.n_rows))
         {
-            // Interpolate between the BOL and EOL to get the trap density for species k corresponding to the current `internalTime`
-
-            arma::Mat<float> currentTrapDensityMap = (meanTrapDensityBOL[ispecies] 
-                                                       + (meanTrapDensityEOL[ispecies] - meanTrapDensityBOL[ispecies]) * internalTime / missionDuration) 
-                                                     * (*radiation);
-
-            // At the first over-scan row, every column starts with a number of occupied traps equal to
-            // the mean trap density, regardless of the trap state left by the image rows.
-
-            if ((irow == 0) && (map == "smearingMap")) {
-                (*numberOfOccupiedTraps).row(ispecies) = currentTrapDensityMap.row(irow);
-            }
-            
-            // Compute the accumulated number of traps that the charges will cross during the transfer. 
-            // We loop over all the rows that will be crossed as a double to increase accuracy.
-
-            arma::Row<double> totalTrapsAsDouble(numColumnsPixelMap, arma::fill::zeros);
-
-            for (int row = 0; row < irow + 1; row++)
-            {
-                totalTrapsAsDouble = totalTrapsAsDouble + currentTrapDensityMap.row(irow);
-            }
-
-            double valueRow = (meanTrapDensityBOL[ispecies] + (meanTrapDensityEOL[ispecies] - meanTrapDensityBOL[ispecies]) * internalTime / missionDuration);
-            arma::Row<double> uniformRow(numColumnsPixelMap, arma::fill::ones);
-            totalTrapsAsDouble += zeroPointRow * uniformRow * valueRow;
-
-            // We convert the Row<double> into Row<float>
-
-            arma::Row<float> totalTraps = arma::conv_to<arma::Row<float>>::from(totalTrapsAsDouble);
-
-
-            // Compute the number of electrons captured in a trap, according to Eq. (22)-(23) of Short et al. (2013).
-            // Note that Armadillo uses % for elementwise multiplication.
-            // numberOfOccupiedTraps is a NumTrapSpecies x NumColumns matrix.
-
-            gamma = 2 * totalTraps / pow(fullWellSaturationLimit, beta) / (1 + beta); // +1 as row = 0 also has to be transferred once
-            
-            numberOfCapturedElectrons =
-                (gamma % arma::pow((*matMap).row(irow), beta) - (*numberOfOccupiedTraps).row(ispecies)) 
-                / (gamma % arma::pow((*matMap).row(irow), beta - 1) + 1) 
-                % (1 - arma::exp(-alpha(ispecies) * arma::pow((*matMap).row(irow), 1 - beta)));
-
-            // Captured electron numbers can't be negative, so clip negative value to zero.
-
-            arma::Col<arma::uword> isNegative = arma::find(numberOfCapturedElectrons < 0.0);
-            numberOfCapturedElectrons(isNegative).zeros();
-            numberOfCapturedElectrons.elem(find_nonfinite(numberOfCapturedElectrons)).zeros();
-
-            // Update the number of occupied traps with the estimated number of captured electrons
-
-            (*numberOfOccupiedTraps).row(ispecies) += numberOfCapturedElectrons;
-
-            // Correct the number of occupied traps with the electrons that were released again during the charge transfer time.
-
-            numberOfReleasedElectrons = (*numberOfOccupiedTraps).row(ispecies) * (1-exp(-dwellTime/releaseTime[ispecies]));
-            (*numberOfOccupiedTraps).row(ispecies) -= numberOfReleasedElectrons;
-
-            // Add the electron excess to the current pixel value
-
-            (*matMap).row(irow) += numberOfReleasedElectrons - numberOfCapturedElectrons;
+            charge += columnStarMap.row(mapRow);   // [e-]
+            charge = arma::clamp(charge, 0.0f, static_cast<float>(fullWellSaturationLimit));
         }
+
+        const arma::Row<double> crossedRadiation = arma::conv_to<arma::Row<double>>::from(crossedRadiationMap.row(ccdRow));
+
+        transferRowShort2013(charge, crossedRadiation, parameters.trapDensity, parameters.alpha, parameters.releaseFraction, occupiedTraps);
+    }
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Apply the effect of the charge-transfer inefficiency to the pixel map and the smearing map (the
+ *         parallel over-scan rows), using the model described in Short et al., MNRAS 430, 3078-3085 (2013).
+ *         Only parallel readout is taken into account here.
+ *
+ * \details The rows are transferred in the order of the readout, and the trap occupancy left by each row is
+ *          carried to the next one:
+ *          1. the numCTIBufferRows CCD rows below the subfield (background and stars along the columns),
+ *          2. the subfield,
+ *          3. the numCTIBufferRows CCD rows below the top of the CCD, or fewer if the subfield is closer to the
+ *             top (background and, where columnStarMap covers them, stars along the columns),
+ *          4. the over-scan rows, right after the top row of the CCD.
+ *          The traps only remember the last ~200 rows (for the default release times), so the rows between the
+ *          subfield and the top buffer are skipped. Every row crosses the traps of its own column, given by
+ *          crossedRadiationMap; the over-scan rows cross the whole column.
+ *
+ * \note The readout register is assumed to be right next to row [0] of the pixel map.
+ *       The maps need to be in [e-], not in [ADU]
+ *
+ * \pre Pixel unit in the pixel map: [electrons].
+ * \pre Pixel unit in the smearing map: [electrons].
+ * \pre No bias register map, unless cosmics have been added to it.
+ *
+ * \post Pixel unit in the pixel map: [electrons].
+ * \post Pixel unit in the smearing map: [electrons].
+ * \post No bias register map, unless cosmics have been added to it.
+ */
+
+void Detector::applyShort2013CTImodel()
+{
+    const Short2013Parameters parameters = getShort2013Parameters();
+
+    // Occupied traps per species (rows) and column (columns), summed over all pixels a charge packet crosses.
+    // The traps are empty before the readout; the buffer rows below the subfield set their occupancy.
+
+    arma::Mat<float> occupiedTraps(numTrapSpecies, numColumnsPixelMap, arma::fill::zeros);
+
+    // 1. The rows below the subfield
+
+    const unsigned int firstBufferRow = (subFieldZeroPointRow > numCTIBufferRows) ? subFieldZeroPointRow - numCTIBufferRows : 0;
+
+    transferBufferRowsShort2013(firstBufferRow, subFieldZeroPointRow, parameters, occupiedTraps);
+
+    // 2. The subfield
+
+    for (unsigned int row = 0; row < numRowsPixelMap; row++)
+    {
+        arma::Row<float> charge = pixelMap.row(row);
+        const arma::Row<double> crossedRadiation = arma::conv_to<arma::Row<double>>::from(crossedRadiationMap.row(subFieldZeroPointRow + row));
+
+        transferRowShort2013(charge, crossedRadiation, parameters.trapDensity, parameters.alpha, parameters.releaseFraction, occupiedTraps);
+
+        pixelMap.row(row) = charge;
     }
 
-    if (map == "smearingMap")
+    // No over-scan rows (e.g. partial readout): done
+
+    if (numRowsSmearingMap == 0)
+        return;
+
+    // 3. The rows below the top of the CCD. If the subfield reaches the top, there are none.
+
+    const unsigned int endSubfield = subFieldZeroPointRow + numRowsPixelMap;
+    const unsigned int firstTopBufferRow = max(endSubfield, (numRows > numCTIBufferRows) ? numRows - numCTIBufferRows : 0u);
+
+    transferBufferRowsShort2013(firstTopBufferRow, numRows, parameters, occupiedTraps);
+
+    // 4. The over-scan rows, read out right after the top row of the CCD, with the trap occupancy it left.
+    //    Every over-scan row crosses the whole column.
+
+    const arma::Row<double> wholeColumn = arma::conv_to<arma::Row<double>>::from(crossedRadiationMap.row(numRows - 1));
+
+    for (unsigned int row = 0; row < numRowsSmearingMap; row++)
     {
-        *numberOfOccupiedTraps = (*numberOfOccupiedTraps) / ( (4510. + (float)numRowsSmearingMap) / ((float)subFieldZeroPointRow + 1.));
+        arma::Row<float> charge = smearingMap.row(row);
+
+        transferRowShort2013(charge, wholeColumn, parameters.trapDensity, parameters.alpha, parameters.releaseFraction, occupiedTraps);
+
+        smearingMap.row(row) = charge;
     }
 }
 

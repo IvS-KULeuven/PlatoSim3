@@ -151,7 +151,16 @@ class Detector: public HDF5Writer
 
         StrayLight *straylight;
         void applySimpleCTImodel();
-        void applyShort2013CTImodel(string map);
+        struct Short2013Parameters
+        {
+            vector<double> trapDensity;          // Mean trap density for each species at the current time [traps/pixel]
+            vector<double> alpha;                // Capture parameter of Eq. (23) of Short et al. (2013) for each species
+            vector<double> releaseFraction;      // Fraction of the occupied traps that release during one line transfer, for each species
+        };
+        void applyShort2013CTImodel();
+        Short2013Parameters getShort2013Parameters();
+        void transferBufferRowsShort2013(unsigned int firstCcdRow, unsigned int endCcdRow,
+                                         const Short2013Parameters &parameters, arma::Mat<float> &occupiedTraps);
         void transferRowShort2013(arma::Row<float> &charge, const arma::Row<double> &crossedRadiation,
                                   const vector<double> &trapDensity, const vector<double> &alpha,
                                   const vector<double> &releaseFraction, arma::Mat<float> &occupiedTraps);
@@ -334,12 +343,11 @@ class Detector: public HDF5Writer
 
         HDF5File CTIFile;                        // Input CTI file with the trap density maps, contains the info below.
         arma::Mat<float> radiationMap;           // Normalized radiation map for the subfield under consideration [p+ / s]
-        arma::Mat<float> radiationSmearingMap;   // Normalized radiation map for the smearing map under consideration [p+ / s]
         arma::Mat<float> crossedRadiationMap;    // For each CCD row (rows) and subfield column (columns): the normalized radiation map summed
                                                  // over CCD rows 0..row, i.e. over all pixels a charge packet from that row crosses during the
                                                  // readout. Times the mean trap density, it gives the number of traps crossed [traps]
-        arma::Mat<float> numberOfOccupiedTrapsPixelMap;      // Number of occupied traps in the Short2013 CTI model
-        static const unsigned int numCTIBufferRows = 500;  // Nr of CCD rows below the subfield that are simulated to set the trap occupancy
+        static const unsigned int numCTIBufferRows = 500;  // Nr of CCD rows below the subfield, and below the top of the CCD (for the over-scan),
+                                                           // that are simulated to set the trap occupancy
         arma::Row<float> openShutterSmearingPerColumn;     // Open-shutter smearing of the current exposure, for each column [e-]
         double meanDarkSignalPixelMap;           // Mean dark signal in the pixel map for the current exposure [e-]
 
