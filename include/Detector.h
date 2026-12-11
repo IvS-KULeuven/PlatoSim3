@@ -151,7 +151,16 @@ class Detector: public HDF5Writer
 
         StrayLight *straylight;
         void applySimpleCTImodel();
-        void applyShort2013CTImodel(string map);
+        struct Short2013Parameters
+        {
+            vector<double> trapDensity;          // Mean trap density for each species at the current time [traps/pixel]
+            vector<double> alpha;                // Capture parameter of Eq. (23) of Short et al. (2013) for each species
+            vector<double> releaseFraction;      // Fraction of the occupied traps that release during one line transfer, for each species
+        };
+        void applyShort2013CTImodel();
+        Short2013Parameters getShort2013Parameters();
+        void transferBufferRowsShort2013(unsigned int firstCcdRow, unsigned int endCcdRow,
+                                         const Short2013Parameters &parameters, arma::Mat<float> &occupiedTraps);
         void transferRowShort2013(arma::Row<float> &charge, const arma::Row<double> &crossedRadiation,
                                   const vector<double> &trapDensity, const vector<double> &alpha,
                                   const vector<double> &releaseFraction, arma::Mat<float> &occupiedTraps);
@@ -213,7 +222,7 @@ class Detector: public HDF5Writer
                                                  // vignetting, particulate & molecular
                                                  // contamination, and quantum efficiency
         arma::Mat<int> badPixelMap;
-    
+
 
         double missionDuration;                  // Duration of the PLATO Mission, used for degrading parameters      [s]
 
@@ -250,7 +259,7 @@ class Detector: public HDF5Writer
                                                  // in the subfield
         bool includeStraylight;                  // Wheter or not to include straylight
                                                  // in the subfield
-        bool includeBadPixelMap; 
+        bool includeBadPixelMap;
         bool includeCosmicsInSmearingMap;        // Whether or not to include cosmic hits in the (physical) overscan region
         bool includeCosmicsInBiasMap;            // Whether or not to include cosmic hits in the (virtual) prescan region
         double cosmicHitRate;				     // Cosmic hit rate [events / cm^2 / s]
@@ -316,7 +325,7 @@ class Detector: public HDF5Writer
         bool writeBackgroundMap;                  // Wheter or not to write the background map to the HDF5 file.
         bool writeSmearingMaps;                  // Whether or not to write the smearing maps to the HDF5 file, for each exposure
         bool writeThroughputMaps;                // Whether or not to write the throughput maps to the HDF5 file, for each exposure
-        bool writeFlatfieldMap;                  // Whether or not to write the flatfield map to the HDF5 file, for each exposure  
+        bool writeFlatfieldMap;                  // Whether or not to write the flatfield map to the HDF5 file, for each exposure
         bool writeCosmics;                       // Whether or not to write the cosmics row, column and flux to the HDF5 file, for each exposure
         bool writeCTI;                           // Whether or not to write the BOL/EOL trap density maps
                                                  // for each species to the HDF5 file
@@ -334,10 +343,11 @@ class Detector: public HDF5Writer
 
         HDF5File CTIFile;                        // Input CTI file with the trap density maps, contains the info below.
         arma::Mat<float> radiationMap;           // Normalized radiation map for the subfield under consideration [p+ / s]
-        arma::Mat<float> radiationSmearingMap;   // Normalized radiation map for the smearing map under consideration [p+ / s]
-        arma::Mat<float> numberOfOccupiedTrapsPixelMap;      // Number of occupied traps in the Short2013 CTI model, when specified in ...
-        arma::Mat<float> numberOfOccupiedTrapsSmearingMap;   // ... a file, to allow a for spatially varying trap density.
-        static const unsigned int numCTIBufferRows = 500;  // Nr of CCD rows below the subfield that are simulated to set the trap occupancy
+        arma::Mat<float> crossedRadiationMap;    // For each CCD row (rows) and subfield column (columns): the normalized radiation map summed
+                                                 // over CCD rows 0..row, i.e. over all pixels a charge packet from that row crosses during the
+                                                 // readout. Times the mean trap density, it gives the number of traps crossed [traps]
+        static const unsigned int numCTIBufferRows = 500;  // Nr of CCD rows below the subfield, and below the top of the CCD (for the over-scan),
+                                                           // that are simulated to set the trap occupancy
         arma::Row<float> openShutterSmearingPerColumn;     // Open-shutter smearing of the current exposure, for each column [e-]
         double meanDarkSignalPixelMap;           // Mean dark signal in the pixel map for the current exposure [e-]
 
@@ -405,7 +415,7 @@ class Detector: public HDF5Writer
         mt19937 cosmicIntensityGenerator;
         mt19937 decimalNumCosmicHitsGenerator;
         mt19937 badPixelGenerator;
-    
+
 
         normal_distribution<double> darkSignalDistribution;
         normal_distribution<double> darkNoiseDistribution;
@@ -428,6 +438,7 @@ class Detector: public HDF5Writer
         TemperatureGenerator &temperatureGenerator;
 
         void readCTIinputFile(string ctiInputFile);
+        void computeCrossedRadiationMap(const arma::Mat<float> &fullMap);
 };
 
 arma::Mat<uint16_t> floatToUint(arma::Mat<float> &A, string mapName);
