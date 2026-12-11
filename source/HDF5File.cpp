@@ -1646,7 +1646,8 @@ void HDF5File::writeArray(string groupName, string arrayName, double* array, int
 //
 // OUTPUT: None
 template<typename T>
-void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<T>& A)
+void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<T>& A,
+                          const H5::DSetCreatPropList &propList)
 {
     // Sanity check on the shape of the array
 
@@ -1659,11 +1660,8 @@ void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<T>
 
     // Create a DataSpace defining the shape and type of the data
 
-    const unsigned int Ndimensions = 2;
-    unsigned long long shape[Ndimensions];
-    shape[0] = A.n_rows;
-    shape[1] = A.n_cols;
-    H5::DataSpace arraySpace(Ndimensions, shape);
+    const hsize_t shape[2] = {A.n_rows, A.n_cols};
+    H5::DataSpace arraySpace(2, shape);
 
     // Check if the array is not already in the file.
     // There seems to be only a dirty way of determining this:
@@ -1694,7 +1692,7 @@ void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<T>
 
     // Inside the Images group, make room for the image array
 
-    H5::DataSet arrayDataset = file->createDataSet(arrayPath.c_str(), predType, arraySpace);
+    H5::DataSet arrayDataset = file->createDataSet(arrayPath.c_str(), predType, arraySpace, propList);
 
     // Copy the Armadillo array to a vector, because the internally Armadillo stores the data column-major
     // while HDF5 assumes data to be stored row-major
@@ -1735,8 +1733,51 @@ H5::PredType HDF5File::getPredType(const arma::Mat<T>& A)
         return H5::PredType::NATIVE_FLOAT;
     if(typeid(T) == typeid(uint16_t))
         return H5::PredType::NATIVE_UINT16;
+    if(typeid(T) == typeid(int))
+        return H5::PredType::NATIVE_INT;
 
-   throw H5FileException("HDF5File::getPredType(): supported datatypes are float and uint16_t");
+   throw H5FileException("HDF5File::getPredType(): supported datatypes are float, uint16_t, and int");
+}
+
+
+
+
+// HDF5File::writeArray() for 2D integer armadillo arrays
+//
+// PURPOSE: write a 2D armadillo array to a specified group in the HDF5 file.
+//
+// INPUT: array: 2D integer armadillo array
+//        groupName: name of an existing HDF5 Group in the file. Starts with "/".
+//        arrayName: unique name of the array in the group, e.g. "CCD"
+//        compress:  whether or not to apply (lossless) compression to the array. If the HDF5 library
+//                   was built without zlib, the array is written uncompressed.
+//
+// OUTPUT: None
+
+void HDF5File::writeArray(string groupName, string arrayName, const arma::Mat<int>& A, bool compress)
+{
+    H5::DSetCreatPropList propList;
+
+    if (compress)
+    {
+        if (H5Zfilter_avail(H5Z_FILTER_DEFLATE) > 0)
+        {
+            // Only chunked datasets can be compressed. A chunk cannot be larger than the array itself.
+
+            const hsize_t maxChunkSize = 512;
+            const hsize_t chunkDims[2] = {std::min<hsize_t>(A.n_rows, maxChunkSize), std::min<hsize_t>(A.n_cols, maxChunkSize)};
+            propList.setChunk(2, chunkDims);
+            propList.setDeflate(4);
+        }
+        else
+        {
+            Log.warning("HDF5File::writeArray(): HDF5 library has no zlib support, writing " + groupName + "/" + arrayName + " uncompressed.");
+        }
+    }
+
+    // Use the templated version, explicitly specifying the type to avoid that this function calls itself
+
+    writeArray<int>(groupName, arrayName, A, propList);
 }
 
 

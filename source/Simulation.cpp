@@ -926,6 +926,11 @@ void Simulation::writeInputParametersToHDF5(ConfigurationParameters &configParam
     hdf5File->createGroup(parentGroup + "/" + subGroup);
     addDouble("ParticulateContaminationEfficiency");
     addDouble("MolecularContaminationEfficiency");
+    subGroup = "CCD/BadPixelMap";
+    hdf5File->createGroup(parentGroup + "/" + subGroup);
+    addBoolean("includeBadPixelMap");
+    const bool includeBadPixelMap = configParams.getBoolean("CCD/BadPixelMap/includeBadPixelMap");
+    if (includeBadPixelMap) addDouble("badPixelParameter");
     subGroup = "CCD/DarkSignal";
     hdf5File->createGroup(parentGroup + "/" + subGroup);
     addDouble("DarkCurrent");
@@ -963,6 +968,7 @@ void Simulation::writeInputParametersToHDF5(ConfigurationParameters &configParam
     addInteger("NumBiasPrescanRows");
     addInteger("NumBiasPrescanColumns");
     addInteger("NumSmearingOverscanRows");
+    addDouble("ColumnStarsMagnitudeLimit");
     addInteger("SubPixels");
 
     subGroup = "Photometry";
@@ -981,6 +987,7 @@ void Simulation::writeInputParametersToHDF5(ConfigurationParameters &configParam
     addLong("DriftSeed");
     addLong("CosmicSeed");
     addLong("DarkSignalSeed");
+    addLong("BadPixelSeed");
 
     subGroup = "ControlHDF5Content";
     hdf5File->createGroup(parentGroup + "/" + subGroup);
@@ -1000,6 +1007,7 @@ void Simulation::writeInputParametersToHDF5(ConfigurationParameters &configParam
     addBoolean("WriteStarCatalog");
     addBoolean("WriteTelescopeACS");
     addBoolean("WriteTransmissionEfficiency");
+    if (includeBadPixelMap) addBoolean("WriteBadPixelMap");
 
     subGroup = "ControlTcpConnection";
     hdf5File->createGroup(parentGroup + "/" + subGroup);

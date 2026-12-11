@@ -192,8 +192,6 @@ Detector::Detector(ConfigurationParameters &configParam,
     smearingMap.zeros(numRowsSmearingMap, numColumnsPixelMap);
     throughputMap.ones(numRowsPixelMap, numColumnsPixelMap);
 
-    badPixelMap.ones(numRows, numColumns);
-
     if (!constantSkyBackground)
     {
         // Initialize the background map
@@ -252,8 +250,14 @@ Detector::Detector(ConfigurationParameters &configParam,
 
     decimalNumCosmicHitsDistribution = uniform_real_distribution<double>(0, 1);
 
-    badPixelDistribution = bernoulli_distribution(1-badPixelParameter);
-    generateBadPixelMap();
+    // The bad pixel map covers the entire CCD, so only generate it if it is needed
+
+    if (includeBadPixelMap)
+    {
+        badPixelMap.ones(numRows, numColumns);
+        badPixelDistribution = bernoulli_distribution(1-badPixelParameter);
+        generateBadPixelMap();
+    }
     
 }
 
@@ -376,6 +380,9 @@ void Detector::updateParameters(double time)
     numRowsBiasMap          = configParam.getInteger("SubField/NumBiasPrescanRows");
     numColumnsBiasMap       = configParam.getInteger("SubField/NumBiasPrescanColumns");
     numRowsSmearingMap      = configParam.getInteger("SubField/NumSmearingOverscanRows");
+
+    openShutterSmearingPerColumn.zeros(numColumnsPixelMap);
+    meanDarkSignalPixelMap = 0.0;
 
     Log.debug("Detector: Subfield zero point (row, col) = (" + to_string(subFieldZeroPointRow) + ", " + to_string(subFieldZeroPointColumn) + ")");
     Log.debug("Detector: Subfield center point (row, col) = (" + to_string(subFieldZeroPointRow + numRowsPixelMap/2)
@@ -627,20 +634,16 @@ void Detector::updateParameters(double time)
         meanTrapDensityEOL      = configParam.getDoubleVector("CCD/CTI/Short2013/TrapDensity/EOL");
         radiationMap.resize(numRowsPixelMap, numColumnsPixelMap);
         radiationMap.fill(1.0);
-        radiationSmearingMap.resize(numRowsSmearingMap, numColumnsPixelMap);
-        radiationSmearingMap.fill(1.0);
-        numberOfOccupiedTrapsPixelMap = arma::zeros<arma::Mat<float>>(numTrapSpecies, numColumnsPixelMap);
-        numberOfOccupiedTrapsSmearingMap = arma::zeros<arma::Mat<float>>(numTrapSpecies, numColumnsPixelMap);
 
+        // Constant trap density: a charge packet from CCD row r crosses r + 1 pixels of mean density
+
+        const arma::Col<float> numPixelsCrossed = arma::regspace<arma::Col<float>>(1, numRows);
+        crossedRadiationMap = arma::repmat(numPixelsCrossed, 1, numColumnsPixelMap);
     }
     else if (CTImodel == "Short2013FromFile")
     {
         string ctiInputFile = configParam.getAbsoluteFilename("CCD/CTI/Short2013FromFile/CTIFileName");
         readCTIinputFile(ctiInputFile);
-        radiationSmearingMap.resize(numRowsSmearingMap, numColumnsPixelMap);
-        radiationSmearingMap.fill(1.0);
-	    numberOfOccupiedTrapsPixelMap = arma::zeros<arma::Mat<float>>(numTrapSpecies, numColumnsPixelMap);
-        numberOfOccupiedTrapsSmearingMap = arma::zeros<arma::Mat<float>>(numTrapSpecies, numColumnsPixelMap);
     }
     else
     {
@@ -648,11 +651,23 @@ void Detector::updateParameters(double time)
         throw ConfigurationException("Detector: Unkown CTI model specification in configuration file");
     }
 
+    // Stars outside the subfield, along its columns
+
+    columnStarsMagnitudeLimit = configParam.getDouble("SubField/ColumnStarsMagnitudeLimit");
+
      // We only need to read in the bad pixel parameter if bad pixels should be included
 
      if (includeBadPixelMap)
      {
          badPixelParameter = configParam.getDouble("CCD/BadPixelMap/badPixelParameter");
+
+         // The parameter is a probability. The negation makes sure that NaN is rejected as well.
+
+         if (!(badPixelParameter >= 0.0 && badPixelParameter <= 1.0))
+         {
+             string msg = "Detector::configure(): CCD/BadPixelMap/badPixelParameter in input yaml file should be in [0, 1].";
+             throw ConfigurationException(msg);
+         }
      }
 
     // Configuration parameters for the HDF5 file output
@@ -675,6 +690,7 @@ void Detector::updateParameters(double time)
     photonNoiseSeed     = configParam.getLong("RandomSeeds/PhotonNoiseSeed");
     badPixelSeed        = configParam.getLong("RandomSeeds/BadPixelSeed");
     darkSignalSeed      = configParam.getLong("RandomSeeds/DarkSignalSeed");
+    cosmicSeed          = configParam.getLong("RandomSeeds/CosmicSeed");
 
     // Get the sequential number of the very first exposure
     beginExposureNr     = configParam.getInteger("ObservingParameters/BeginExposureNr");
@@ -786,15 +802,54 @@ void Detector::readCTIinputFile(string ctiInputFile)
     arma::Mat<float> map(numRows, numColumns);
     CTIFile.readArray("/", "radiationMap", map);
 
+    if ((map.n_rows != numRows) || (map.n_cols != numColumns))
+    {
+        CTIFile.close();
+        throw ConfigurationException("Detector: the radiationMap in the CTI input file " + ctiInputFile + " is "
+                                     + to_string(map.n_rows) + " x " + to_string(map.n_cols) + " pixels, but should have the size of the CCD ("
+                                     + to_string(numRows) + " x " + to_string(numColumns) + ")");
+    }
+
     // Rescale the radiation map so that it has mean = 1, and only keep the part relevant to subfield we're interested in.
 
-    radiationMap.resize(numRowsPixelMap, numColumnsPixelMap);
+    map /= arma::mean(arma::mean(map));
     radiationMap = map.submat(subFieldZeroPointRow, subFieldZeroPointColumn, subFieldZeroPointRow+numRowsPixelMap-1, subFieldZeroPointColumn+numColumnsPixelMap-1);
-    radiationMap /= arma::mean(arma::mean(map));
+
+    // The charge packets cross the pixels below them along the entire column, also outside the subfield
+
+    computeCrossedRadiationMap(map);
 
     // That's it!
 
     CTIFile.close();
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Sum the normalized radiation map along each column of the subfield, from the readout register
+ *         (CCD row 0) up to every CCD row. A charge packet that starts in CCD row r crosses the pixels of
+ *         rows r, r-1, ..., 0 during the readout, so it crosses crossedRadiationMap(r, column) times the
+ *         mean trap density of a species [traps]. The over-scan rows cross the whole column, i.e. row numRows - 1.
+ *
+ * \param fullMap: Normalized radiation map of the entire CCD (numRows x numColumns, mean 1)
+ *
+ * \post crossedRadiationMap: numRows x numColumnsPixelMap
+ */
+
+void Detector::computeCrossedRadiationMap(const arma::Mat<float> &fullMap)
+{
+    // Only the columns of the subfield matter: the charge moves along the columns during the parallel readout.
+    // Accumulate in double for precision, then store as float.
+
+    const arma::Mat<double> columns = arma::conv_to<arma::Mat<double>>::from(
+        fullMap.cols(subFieldZeroPointColumn, subFieldZeroPointColumn + numColumnsPixelMap - 1));
+
+    crossedRadiationMap = arma::conv_to<arma::Mat<float>>::from(arma::cumsum(columns, 0));
 }
 
 
@@ -905,20 +960,6 @@ double Detector::takeExposure(int exposureNr, double startTime, double exposureT
     integrateLight(exposureNr, startTime, exposureTime);
 
 
-    // If this is the first exposure, we should initialize the number of occupied traps.
-    // This can only be done after the detector has been exposed to the skybackground.
-    // => Check if CTI is included && We use the Short2013 model
-    //
-    // JDR[08-01-2026]: I commented out the following if-statement because it causes the first exposure to show a different CTI trail 
-    //                  compared to the other exposures. Cf Issue #989. Inside the applyShort2013CTI() function, I implemented the traps
-    //                  to be all occupied at the beginning of the readout.
-
-    // if (exposureNr == beginExposureNr) {
-    //     if (includeCTIeffects && (CTImodel == "Short2013" || CTImodel == "Short2013FromFile")) {
-    //         setInitialNumberOfOccupiedTraps(numberOfOccupiedTrapsPixelMap);
-    //     }
-    // }
-
     // Include noise effects like readout noise, photon noise, full well saturation, etc.
     // Note: readOut() needs the exposure time to compute the open shutter smearing.
 
@@ -984,15 +1025,6 @@ void Detector::generateThroughputMap()
 
     double xFPmmDistorted, yFPmmDistorted;             // Distorted focal plan coordinates   [mm]
     double xFPmmUndistorted, yFPmmUndistorted;         // Undistorted focal plan coordinates [mm]
-    double angle;                                      // Gnomonic radial distance from the optical axis [rad]
-    double relativeTransmissivityVariation;
-
-
-//    const double refAnglePolarizationRadians = deg2rad(refAnglePolarization);       // Reference angle for the polarisation efficiency [radians]
-//    const double acosPolarizationEfficiency = acos(polarizationEfficiency);
-
-//    const double refAngleQuantumEfficiencyRadians = deg2rad(refAngleQE);     // Reference angle for the quantum efficiency [radians]
-//    const double acosQuantumEfficiency = acos(relativeRefEfficiencyQE);        // Relative efficiency due to the angle dependency of the QE at the reference angle
 
     if (includeRelativeTransmissivity || includePolarization || includeQuantumEfficiency)
     {
@@ -1017,65 +1049,92 @@ void Detector::generateThroughputMap()
                     yFPmmUndistorted = yFPmmDistorted;
                 }
 
-                // Angular distance [radians] of the pixel from the optical axis
+                throughputMap(row, column) = getThroughputEfficiency(xFPmmUndistorted, yFPmmUndistorted);
 
-                angle = camera.getGnomonicRadialDistanceFromOpticalAxis(xFPmmUndistorted, yFPmmUndistorted);  // [radians]
+                // Pixels outside the FOV are not exposed (mechanical vignetting)
 
-                if (includeRelativeTransmissivity)
+                if (includeRelativeTransmissivity && includeOpenShutterSmearing
+                    && (camera.getGnomonicRadialDistanceFromOpticalAxis(xFPmmUndistorted, yFPmmUndistorted) >= radiusFOV))
                 {
-                    if (angle >= radiusFOV)
-                    {
-                        throughputMap(row, column) = 0.0;
-
-                        if (includeOpenShutterSmearing)
-                            mechanicalVignettingMask(row, column) = 0;
-                    }
-
-                    else
-                    {
-                        angle = rad2deg(angle); // [degrees]
-                        relativeTransmissivityVariation = (  relTransmissivityCoefVector[0] * pow(angle, 2)
-                                                           + relTransmissivityCoefVector[1] * pow(angle, 4)
-                                                           + relTransmissivityCoefVector[2] * pow(angle, 6)) / 100.;
-
-                        throughputMap(row, column) *= (1 - relativeTransmissivityVariation);
-                    }
+                    mechanicalVignettingMask(row, column) = 0;
                 }
-
-                // Polarisation (Eq. 4-11 in PLATO-DLR-PL-RP-001)
-
-                // NOTE: the polarization is angle dependent, but since no info on this dependency is currently available,
-                //       we assume fow now it is fixed over the entire FOV.
-
-                if (includePolarization)
-                    throughputMap(row, column) *= expectedValuePolarization; //cos(angle / refAnglePolarizationRadians * acosPolarizationEfficiency);
-
-                // Quantum efficiency (Eq. 4-12 in PLATO-DLR-PL-RP-001)
-                // Pixel units before: [photons]
-                // Pixel units after: [electrons]
-
-                // NOTE: the QE is angle dependent, but since no info on this dependency is currently available,
-                //       we assume for now it is fixed over the entire FOV.
-
-                if (includeQuantumEfficiency)
-                    throughputMap(row, column) *= meanQE * meanAngleDependencyQE; //(meanQE * cos(angle / refAngleQuantumEfficiencyRadians * acosQuantumEfficiency));
             }
         }
     }
+    else
+    {
+        // Only the contamination, which is the same over the entire FOV
 
-    // Particulate contamination (Sect. 4.2.4.3 in PLATO-DLR-PL-RP-001)
+        if (includeParticulateContamination)
+            throughputMap *= particulateContaminationEfficiency;
+
+        if (includeMolecularContamination)
+            throughputMap *= molecularContaminationEfficiency;
+    }
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return the throughput efficiency at the given (undistorted) focal-plane position: the relative
+ *         transmissivity (vignetting) at its angular distance from the optical axis, the polarisation, the
+ *         quantum efficiency, and the particulate and molecular contamination, for those effects that are
+ *         switched on. This is the value of the throughput map (see generateThroughputMap()) for a pixel at
+ *         this position.
+ *
+ * \param xFPmmUndistorted: Undistorted focal-plane x-coordinate [mm]
+ * \param yFPmmUndistorted: Undistorted focal-plane y-coordinate [mm]
+ *
+ * \return Throughput efficiency [e- / photon], 0 outside the FOV (if the relative transmissivity is included)
+ */
+
+double Detector::getThroughputEfficiency(double xFPmmUndistorted, double yFPmmUndistorted)
+{
+    double efficiency = 1.0;
+
+    if (includeRelativeTransmissivity)
+    {
+        // Angular distance [radians] of the position from the optical axis
+
+        double angle = camera.getGnomonicRadialDistanceFromOpticalAxis(xFPmmUndistorted, yFPmmUndistorted);
+
+        if (angle >= radiusFOV)
+            return 0.0;
+
+        angle = rad2deg(angle);   // [degrees]
+        const double relativeTransmissivityVariation = (  relTransmissivityCoefVector[0] * pow(angle, 2)
+                                                        + relTransmissivityCoefVector[1] * pow(angle, 4)
+                                                        + relTransmissivityCoefVector[2] * pow(angle, 6)) / 100.;
+        efficiency *= (1 - relativeTransmissivityVariation);
+    }
+
+    // Polarisation (Eq. 4-11 in PLATO-DLR-PL-RP-001)
+    // NOTE: the polarization is angle dependent, but since no info on this dependency is currently available,
+    //       we assume fow now it is fixed over the entire FOV.
+
+    if (includePolarization)
+        efficiency *= expectedValuePolarization;
+
+    // Quantum efficiency (Eq. 4-12 in PLATO-DLR-PL-RP-001): [photons] -> [electrons]
+    // NOTE: the QE is angle dependent, but since no info on this dependency is currently available,
+    //       we assume for now it is fixed over the entire FOV.
+
+    if (includeQuantumEfficiency)
+        efficiency *= meanQE * meanAngleDependencyQE;
+
+    // Particulate (Sect. 4.2.4.3) and molecular (Sect. 4.2.4.4) contamination in PLATO-DLR-PL-RP-001
 
     if (includeParticulateContamination)
-    {
-        throughputMap *= particulateContaminationEfficiency;
-    }
-
-    // Molecular contamination (Sect. 4.2.4.4 in PLATO-DLR-PL-RP-001)
+        efficiency *= particulateContaminationEfficiency;
 
     if (includeMolecularContamination)
-    {
-        throughputMap *= molecularContaminationEfficiency;
-    }
+        efficiency *= molecularContaminationEfficiency;
+
+    return efficiency;
 }
 
 
@@ -1297,6 +1356,50 @@ void Detector::applyThroughputEfficiency()
 
 
 /**
+ * \brief: Apply the inverse of the field distortion: distorted -> undistorted focal-plane coordinates,
+ *         if the field distortion is included. DetectorWithMappedPSF overrides this with the inverse of
+ *         its mapped distortion.
+ *
+ * \param xFPmm: Focal-plane x-coordinate, distorted on input and undistorted on output [mm]
+ * \param yFPmm: Focal-plane y-coordinate, distorted on input and undistorted on output [mm]
+ */
+
+void Detector::applyInverseDistortion(double &xFPmm, double &yFPmm)
+{
+    if (includeFieldDistortion)
+        tie(xFPmm, yFPmm) = camera.distortedToUndistortedFocalPlaneCoordinates(xFPmm, yFPmm);
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return the undistorted focal-plane coordinates of a CCD pixel.
+ *
+ * \param row:    CCD row [pixels]
+ * \param column: CCD column [pixels]
+ *
+ * \return Undistorted focal-plane coordinates (x, y) [mm]
+ */
+
+pair<double, double> Detector::pixelToUndistortedFocalPlaneCoordinates(double row, double column)
+{
+    double xFPmm, yFPmm;
+    tie(xFPmm, yFPmm) = pixelToFocalPlaneCoordinates(row, column);
+    applyInverseDistortion(xFPmm, yFPmm);
+    return make_pair(xFPmm, yFPmm);
+}
+
+
+
+
+
+
+
+/**
  *\brief Adds the dark signal to the pixel map.  This follows a normal distribution,
  *       centered around the dark current and with the DSNU (percentage of the dark signal)
  *       as standard deviation.  The noise of the simulated dark signal is of the order
@@ -1323,6 +1426,7 @@ void Detector::addDarkSignal(float exposureTime)
     const double darkCurrentOverDeltaTemp = darkCurrentStability * (getTemperature() - nominalOperatingTemperature);
     double darkSignalRef = (darkCurrent + darkCurrentOverDeltaTemp) * (exposureTime + readoutTimeBeforeNextExposure + readoutTimeDuringNextExposure);
     darkSignalDistribution = normal_distribution<double>(darkSignalRef, darkSignalRef * dsnu / 100.0);
+    meanDarkSignalPixelMap = darkSignalRef;
 
 
     for(unsigned int row = 0; row < numRowsPixelMap; row++)
@@ -2164,15 +2268,12 @@ void Detector::applyCTI()
     else if (CTImodel == "Short2013")
     {
         Log.info("Detector: applying Short et al. (2013) CTI model with a constant trap density");
-        applyShort2013CTImodel("pixelMap");
-        applyShort2013CTImodel("smearingMap");
+        applyShort2013CTImodel();
     }
     else if (CTImodel == "Short2013FromFile")
     {
         Log.info("Detector: applying Short et al. (2013) CTI model with CTI info from file");
-        applyShort2013CTImodel("pixelMap");
-        applyShort2013CTImodel("smearingMap");
-
+        applyShort2013CTImodel();
     }
 }
 
@@ -2180,50 +2281,6 @@ void Detector::applyCTI()
 
 
 
-
-
-
-
-
-
-
-void Detector::setInitialNumberOfOccupiedTraps(arma::Mat<float> &numberOfOccupiedTraps)
-{
-    // Set general parameters
-
-    const double maxVolumePerPixel = pixelSize * pixelSize * 1.e-18  / 2.0;                                  // Vg [m^3]
-    const double effectiveElectronMass = 0.5 * Constants::FREEELECTRONMASS;                                  // me [kg]
-    const double thermalVelocity = sqrt(3.0 * Constants::KBOLTZMANN * temperature / effectiveElectronMass);  // vt [m/s]
-    const double dwellTime = ((numColumns / 2) + numColumnsBiasMap) * serialTransferTime;                    // t  [s]
-
-    // Initialise the trapspecies
-
-    arma::Row<float> alpha(numTrapSpecies, arma::fill::zeros);
-    for (int k = 0; k < numTrapSpecies; k++)
-    {
-        alpha(k) = dwellTime * trapCaptureCrossSection[k] * thermalVelocity * pow(fullWellSaturationLimit, beta) / (2.0 * maxVolumePerPixel);
-    }
-
-    arma::Row<float> skyBackground;
-    skyBackground = pixelMap.row(0);
-
-    // Set initial number of occupied traps for pixelMap
-
-    for (int k = 0; k < numTrapSpecies; k++)
-    {
-        arma::Mat<float> currentTrapDensityMap =
-	    (meanTrapDensityBOL[k] + (meanTrapDensityEOL[k] - meanTrapDensityBOL[k]) * beginExposureNr / finalExposureNr) * radiationMap;
-
-        arma::Row<float> gamma(numColumnsPixelMap, arma::fill::zeros);
-        gamma = 2 * currentTrapDensityMap.row(0) *
-               (subFieldZeroPointRow + 1) / pow(fullWellSaturationLimit, beta) / (1 + beta); // +1 as row=0 also has to be transferred once
-        arma::Row<float> A = (1 - arma::exp(-alpha(k) * arma::pow(skyBackground / 2, 1 - beta))) /
-                             (gamma % arma::pow(skyBackground, beta - 1) + 1);
-        arma::Row<float> B = gamma % arma::pow(skyBackground, beta);
-        double C = (1 - exp(-dwellTime / releaseTime[k]));
-        numberOfOccupiedTraps.row(k) = (A % B) / (A + C);
-    }
-}
 
 
 
@@ -2351,59 +2408,435 @@ void Detector::applySimpleCTImodel()
 
 
 /**
- * \brief: Apply the effect of the charge-transfer inefficiency to the map,
- *         using the model described in Short et al., MNRAS 430, 3078-3085 (2013).
- *         Only parallel readout is taken into account here.
+ * \brief: Estimate the charge in a CCD pixel without any source, for the current exposure.
+ *         The rows outside the subfield are not simulated, but this charge is needed
+ *         to know how they fill the traps during the readout.
  *
- * \note The readout register is assumed to be right next to row [0] of the pixel map.
- *       The map needs to be in [e-], not in [ADU]
- *
- * \pre Pixel unit in the pixel map: [electrons].
- * \pre Pixel unit in the smearing map: [electrons].
- * \pre No bias register map, unless cosmics have been added to it.
- *
- * \post Pixel unit in the pixel map: [electrons].
- * \post Pixel unit in the smearing map: [electrons].
- * \post No bias register map, unless cosmics have been added to it.
+ * \return Background for each column of the subfield: sky, straylight, dark signal and
+ *         open-shutter smearing [e-].
  */
 
-void Detector::applyShort2013CTImodel(string map)
+arma::Row<float> Detector::estimateBackgroundPerColumn()
 {
-    int numColumnsCTI;
-    int numRowsCTI;
-    int zeroPointRow;
+    double skyBackground = camera.getTotalSkyBackground() * getMeanThroughputEfficiency();   // [e-]
 
-    arma::Mat<float> *matMap    = nullptr;
-    arma::Mat<float> *radiation = nullptr;
-    arma::Mat<float> *numberOfOccupiedTraps = nullptr;
+    if (includeStraylight && !straylightValues.empty())
+        skyBackground += straylightValues.back();
 
-    // Configure for the different maps
+    arma::Row<float> background = openShutterSmearingPerColumn;
+    background.elem(arma::find_nonfinite(background)).zeros();
+    background += static_cast<float>(skyBackground + meanDarkSignalPixelMap);
 
-    if (map == "pixelMap")
+    return background;
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return the mean throughput efficiency, used to convert photons to electrons in the parts of
+ *         the CCD that are not simulated pixel by pixel. It combines the expected values of the relative
+ *         transmissivity and the polarisation, the particulate and molecular contamination, and the mean
+ *         quantum efficiency (incl. its mean angle dependency), for those effects that are switched on. These
+ *         are the same factors as in generateThroughputMap().
+ *
+ * \return Mean throughput efficiency [e- / photon]
+ */
+
+double Detector::getMeanThroughputEfficiency()
+{
+    double efficiency = 1.0;
+
+    if (includeRelativeTransmissivity)
+        efficiency *= expectedValueRelativeTransmissivity;
+
+    if (includePolarization)
+        efficiency *= expectedValuePolarization;
+
+    if (includeParticulateContamination)
+        efficiency *= particulateContaminationEfficiency;
+
+    if (includeMolecularContamination)
+        efficiency *= molecularContaminationEfficiency;
+
+    if (includeQuantumEfficiency)
+        efficiency *= meanQE * meanAngleDependencyQE;
+
+    return efficiency;
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return whether the stars outside the subfield, along its columns, need to be simulated: for
+ *         the CTI (includesColumnStarsForCTI()), for the open-shutter smearing
+ *         (includesColumnStarsForSmearing()), or both.
+ *
+ * \return True if the stars along the columns are needed, false otherwise.
+ */
+
+bool Detector::includesColumnStars()
+{
+    return includesColumnStarsForCTI() || includesColumnStarsForSmearing();
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return whether the stars outside the subfield, along its columns, are used for the CTI: they
+ *         set the state of the traps in the Short et al. (2013) CTI model.
+ *
+ * \return True if the stars along the columns are used for the CTI, false otherwise.
+ */
+
+bool Detector::includesColumnStarsForCTI()
+{
+    return includeCTIeffects && (CTImodel == "Short2013" || CTImodel == "Short2013FromFile");
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return whether the stars outside the subfield, along its columns, are used for the open-shutter
+ *         smearing: during the readout, their light falls on the columns of the subfield.
+ *
+ * \return True if the stars along the columns are used for the open-shutter smearing, false otherwise.
+ */
+
+bool Detector::includesColumnStarsForSmearing()
+{
+    return includeOpenShutterSmearing;
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return the magnitude limit for the stars along the columns of the subfield.
+ *
+ * \return Only stars with a V magnitude <= this limit are simulated along the columns.
+ */
+
+double Detector::getColumnStarsMagnitudeLimit()
+{
+    return columnStarsMagnitudeLimit;
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return the focal-plane coordinates of the strip on the CCD that contains the columns of the
+ *         subfield, over all CCD rows, with a margin of numColumnStarMarginPixels on each side.
+ *         The strip is long and narrow, so it is cut along the rows into segments that are not longer
+ *         than the strip is wide. A circle around each segment then covers little else than the segment.
+ *
+ * \return For each segment (xCentre, yCentre, x00, y00, x11, y11): centre, lower left and upper right
+ *         corner of the segment [mm]
+ */
+
+vector<tuple<double, double, double, double, double, double>> Detector::getFocalPlaneCoordinatesOfColumnStripSegments()
+{
+    const double firstColumn = subFieldZeroPointColumn - numColumnStarMarginPixels;
+    const double endColumn = subFieldZeroPointColumn + numColumnsPixelMap + numColumnStarMarginPixels;
+    const double firstRow = -numColumnStarMarginPixels;
+    const double endRow = numRows + numColumnStarMarginPixels;
+
+    const double stripWidth = endColumn - firstColumn;                                         // [pixels]
+    const double stripLength = endRow - firstRow;                                              // [pixels]
+    const unsigned int numSegments = max(1u, static_cast<unsigned int>(ceil(stripLength / stripWidth)));
+    const double segmentLength = stripLength / numSegments;                                    // [pixels]
+
+    vector<tuple<double, double, double, double, double, double>> segments;
+    segments.reserve(numSegments);
+
+    for (unsigned int segment = 0; segment < numSegments; segment++)
     {
-        numRowsCTI = numRowsPixelMap;
-        numColumnsCTI = numColumnsPixelMap;
-        zeroPointRow = subFieldZeroPointRow;
-        matMap = &pixelMap;
-        radiation = &radiationMap;
-        numberOfOccupiedTraps  = &numberOfOccupiedTrapsPixelMap;
+        const double segmentFirstRow = firstRow + segment * segmentLength;
+        const double segmentEndRow = segmentFirstRow + segmentLength;
+
+        double xCentre, yCentre, x00, y00, x11, y11;
+        tie(xCentre, yCentre) = pixelToFocalPlaneCoordinates((segmentFirstRow + segmentEndRow) / 2.0, (firstColumn + endColumn) / 2.0);
+        tie(x00, y00) = pixelToFocalPlaneCoordinates(segmentFirstRow, firstColumn);
+        tie(x11, y11) = pixelToFocalPlaneCoordinates(segmentEndRow, endColumn);
+
+        segments.push_back(make_tuple(xCentre, yCentre, x00, y00, x11, y11));
     }
-    else if (map == "smearingMap")
+
+    return segments;
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Empty the stars along the columns of the subfield, before a new exposure.
+ *
+ * \details The CTI only needs the charge, row by row, of the numCTIBufferRows rows below the subfield,
+ *          and the open-shutter smearing only needs the flux per column outside the subfield. The stars
+ *          close to the subfield (from numColumnStarMarginPixels below the buffer rows, or below the
+ *          subfield if the CTI doesn't need them, up to numColumnStarMarginPixels above the subfield) are
+ *          therefore put on the 2D map columnStarMap, which has another margin of numColumnStarMarginPixels
+ *          on both sides, so that it contains their whole PSF and the part of it in the subfield can be left
+ *          out of the smearing. For the other stars, only the flux per column is kept, in
+ *          columnStarFluxPerColumn.
+ */
+
+void Detector::resetColumnStarMap()
+{
+    const int margin = numColumnStarMarginPixels;
+    const int firstBufferRow = (subFieldZeroPointRow > numCTIBufferRows) ? subFieldZeroPointRow - numCTIBufferRows : 0;
+    const int firstRowOnMap = includesColumnStarsForCTI() ? firstBufferRow : (int)subFieldZeroPointRow;
+
+    columnStarNearFirstRow = firstRowOnMap - margin;
+    columnStarNearEndRow = subFieldZeroPointRow + numRowsPixelMap + margin;
+    columnStarMapFirstRow = columnStarNearFirstRow - margin;
+
+    columnStarMap.zeros(columnStarNearEndRow + margin - columnStarMapFirstRow, numColumnsPixelMap);
+    columnStarFluxPerColumn.zeros(numColumnsPixelMap);
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Add a star outside the subfield, along its columns. The PSF is drawn by the PSF model of the
+ *         derived class: on columnStarMap if the star is close to the subfield, and only as flux per
+ *         column in columnStarFluxPerColumn otherwise (see resetColumnStarMap()). Stars whose centre is
+ *         too far from the columns of the subfield are ignored. So are the stars that are not close to
+ *         the subfield and whose centre is in the rows that are not exposed, or outside the FOV (if the
+ *         relative transmissivity is included), because their light does not reach the CCD.
+ *
+ *         The stars close to the subfield are put on columnStarMap in [photons]: their throughput is
+ *         applied per pixel, afterwards, by applyThroughputToColumnStars(). For the other stars, only the
+ *         flux per column is kept, so their throughput is applied here, at the position of the star.
+ *
+ * \param xFP:            X-coordinate of the star in the focal plane, in the FP reference frame [mm]
+ * \param yFP:            Y-coordinate of the star in the focal plane, in the FP reference frame [mm]
+ * \param xFPundistorted: Same, before the field distortion [mm]
+ * \param yFPundistorted: Same, before the field distortion [mm]
+ * \param flux:           Flux of the star during the exposure [photons]
+ *
+ * \return True if the star was added, false otherwise.
+ */
+
+bool Detector::addColumnStar(double xFP, double yFP, double xFPundistorted, double yFPundistorted, double flux)
+{
+    double row, column;
+    tie(row, column) = focalPlaneToPixelCoordinates(xFP, yFP);        // CCD pixel coordinates
+    column -= subFieldZeroPointColumn;
+
+    const double margin = numColumnStarMarginPixels;
+
+    if ((column < -margin) || (column >= numColumnsPixelMap + margin) || (row < -margin) || (row >= numRows + margin))
+        return false;
+
+    if ((row >= columnStarNearFirstRow) && (row < columnStarNearEndRow))
     {
-        numRowsCTI = numRowsSmearingMap;
-        numColumnsCTI = numColumnsPixelMap;
-        zeroPointRow = 4510;
-        matMap = &smearingMap;
-        radiation = &radiationSmearingMap;
-        numberOfOccupiedTraps = &numberOfOccupiedTrapsPixelMap;
-        *numberOfOccupiedTraps = (*numberOfOccupiedTraps) / ( ((float)subFieldZeroPointRow + (float)numRowsPixelMap) / 4511.);
-    } else
-    {
-      return;
+        addStarToColumnMap(xFP, yFP, row - columnStarMapFirstRow, column, flux);
+        return true;
     }
 
+    // The flux per column is only used for the open-shutter smearing
+
+    if (!includesColumnStarsForSmearing())
+        return false;
+
+    if (row < firstRowExposed)
+        return false;
+
+    if (includeRelativeTransmissivity && (camera.getGnomonicRadialDistanceFromOpticalAxis(xFP, yFP) > radiusFOV))
+        return false;
+
+    // Throughput at the position of the star [photons -> e-]
+
+    addStarToColumnProfile(xFP, yFP, row, column, flux * getThroughputEfficiency(xFPundistorted, yFPundistorted));
+    return true;
+}
 
 
+
+
+
+
+
+/**
+ * \brief: Apply the throughput efficiency to the stars along the columns of the subfield on columnStarMap,
+ *         after they were all added for the current exposure: [photons -> e-]. Each pixel gets the
+ *         throughput of a subfield pixel at the same position (see getThroughputEfficiency()).
+ *         The undistorted coordinates of the pixels are kept if cacheColumnStarCoordinates is set.
+ */
+
+void Detector::applyThroughputToColumnStars()
+{
+    if (columnStarMap.n_elem == 0)
+        return;
+
+    // Undistorted focal-plane coordinates of the pixels
+
+    const bool recompute = !cacheColumnStarCoordinates || (columnStarCoordinatesFirstRow != columnStarMapFirstRow)
+                           || (columnStarUndistortedX.n_rows != columnStarMap.n_rows) || (columnStarUndistortedX.n_cols != columnStarMap.n_cols);
+
+    if (recompute)
+    {
+        columnStarUndistortedX.set_size(columnStarMap.n_rows, columnStarMap.n_cols);
+        columnStarUndistortedY.set_size(columnStarMap.n_rows, columnStarMap.n_cols);
+
+        for (unsigned int mapRow = 0; mapRow < columnStarMap.n_rows; mapRow++)
+        {
+            for (unsigned int column = 0; column < columnStarMap.n_cols; column++)
+            {
+                tie(columnStarUndistortedX(mapRow, column), columnStarUndistortedY(mapRow, column))
+                    = pixelToUndistortedFocalPlaneCoordinates(columnStarMapFirstRow + (int)mapRow, column + subFieldZeroPointColumn);
+            }
+        }
+
+        columnStarCoordinatesFirstRow = columnStarMapFirstRow;
+    }
+
+    // Throughput of each pixel [photons -> e-]
+
+    for (unsigned int mapRow = 0; mapRow < columnStarMap.n_rows; mapRow++)
+    {
+        for (unsigned int column = 0; column < columnStarMap.n_cols; column++)
+        {
+            columnStarMap(mapRow, column) *= static_cast<float>(getThroughputEfficiency(columnStarUndistortedX(mapRow, column),
+                                                                                        columnStarUndistortedY(mapRow, column)));
+        }
+    }
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Return the flux of the stars along the columns of the subfield in the rows outside the
+ *         subfield, per column, for the open-shutter smearing. Of columnStarMap, only the rows that are
+ *         exposed count. The rows of the subfield itself are left out, because their flux is already in
+ *         the pixel map.
+ *
+ * \return Flux per subfield column [e-]
+ */
+
+arma::Row<float> Detector::getColumnStarFluxOutsideSubfield()
+{
+    arma::Row<float> flux = columnStarFluxPerColumn;
+
+    for (unsigned int mapRow = 0; mapRow < columnStarMap.n_rows; mapRow++)
+    {
+        const int ccdRow = columnStarMapFirstRow + (int)mapRow;
+        const bool inSubfield = (ccdRow >= (int)subFieldZeroPointRow) && (ccdRow < (int)(subFieldZeroPointRow + numRowsPixelMap));
+
+        if ((ccdRow >= (int)firstRowExposed) && (ccdRow < (int)numRows) && !inSubfield)
+            flux += columnStarMap.row(mapRow);
+    }
+
+    return flux;
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Transfer one row of charge packets along its columns to the readout register,
+ *         using Eqs. (22)-(25) of Short et al. (2013).
+ *
+ * \note Capture and release follow the order of the CDM03 code: the captured electrons are first
+ *       added to the occupied traps, and the release is computed from the updated number. The
+ *       trap species are treated one after the other. The trap parameters of Prod'homme et al. (2016)
+ *       were fitted with this model and are only valid for it.
+ *
+ * \param charge:           Charge packets of the row, updated by this function [e-]
+ * \param crossedRadiation: Summed normalized radiation level of all pixels crossed by the row
+ * \param trapDensity:      Mean trap density for each species [traps/pixel]
+ * \param alpha:            Capture parameter of Eq. (23) for each species
+ * \param releaseFraction:  Fraction of the occupied traps that release during one line, for each species
+ * \param occupiedTraps:    Occupied traps per species (rows) and column (columns), updated by this function
+ */
+
+void Detector::transferRowShort2013(arma::Row<float> &charge, const arma::Row<double> &crossedRadiation,
+                                    const vector<double> &trapDensity, const vector<double> &alpha,
+                                    const vector<double> &releaseFraction, arma::Mat<float> &occupiedTraps)
+{
+    const double fullWellToBeta = pow(fullWellSaturationLimit, beta);
+
+    for (unsigned int species = 0; species < numTrapSpecies; species++)
+    {
+        // Eq. (23) of Short et al. (2013)
+
+        const arma::Row<double> gammaAsDouble = 2.0 * trapDensity[species] * crossedRadiation / fullWellToBeta / (1.0 + beta);
+        const arma::Row<float> gamma = arma::conv_to<arma::Row<float>>::from(gammaAsDouble);
+
+        // Eq. (22) of Short et al. (2013). Note that Armadillo uses % for elementwise multiplication.
+
+        arma::Row<float> capturedElectrons =
+            (gamma % arma::pow(charge, beta) - occupiedTraps.row(species))
+            / (gamma % arma::pow(charge, beta - 1) + 1)
+            % (1 - arma::exp(static_cast<float>(-alpha[species]) * arma::pow(charge, 1 - beta)));
+
+        // Captured electron numbers can't be negative, and empty pixels don't lose charge.
+
+        capturedElectrons.elem(arma::find(capturedElectrons < 0.0f)).zeros();
+        capturedElectrons.elem(arma::find_nonfinite(capturedElectrons)).zeros();
+
+        occupiedTraps.row(species) += capturedElectrons;
+
+        const arma::Row<float> releasedElectrons = occupiedTraps.row(species) * static_cast<float>(releaseFraction[species]);
+        occupiedTraps.row(species) -= releasedElectrons;
+
+        charge += releasedElectrons - capturedElectrons;
+    }
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Compute the parameters of the Short et al. (2013) CTI model that are the same for all rows of
+ *         the current readout: the trap density at the current time, the capture parameter alpha of
+ *         Eq. (23), and the fraction of the occupied traps that release during one line transfer.
+ *
+ * \return The parameters, for each trap species
+ */
+
+Detector::Short2013Parameters Detector::getShort2013Parameters()
+{
     // Compute the maximum geometrical volume that electrons can occupy within a pixel.
     // I.e. the volume of the electron cloud when the capacity of the full well is maxed out.
     // E.g if the pixel size is 18 micron, then the volume is 18e-6 * 18e-6 * 1.e-6 / 2.0
@@ -2420,101 +2853,161 @@ void Detector::applyShort2013CTImodel(string map)
     const double effectiveElectronMass = 0.5 * Constants::FREEELECTRONMASS;                                  // me [kg]
     const double thermalVelocity = sqrt(3.0 * Constants::KBOLTZMANN * temperature / effectiveElectronMass);  // vt [m/s]
 
-    // Arrays to keep track of the trapdensity and the number of occupied traps in a row
+    Short2013Parameters parameters;
+    parameters.trapDensity.resize(numTrapSpecies);
+    parameters.alpha.resize(numTrapSpecies);
+    parameters.releaseFraction.resize(numTrapSpecies);
 
-    arma::Row<float> trapDensity(numColumnsCTI);
-
-    // Arrays to keep track of the captured and released electrons, for each column in a particular row.
-
-    arma::Row<float> numberOfCapturedElectrons(numColumnsCTI);                                             // Nc
-    arma::Row<float> numberOfReleasedElectrons(numColumnsCTI);                                             // Nr
-
-    arma::Row<float> alpha(numTrapSpecies, arma::fill::zeros);
-    arma::Row<float> gamma(numColumnsCTI, arma::fill::zeros);
-
-    // Eq. (23) of Short et al. 2013
-
-    for (int ispecies = 0; ispecies < numTrapSpecies; ispecies++)
+    for (unsigned int species = 0; species < numTrapSpecies; species++)
     {
-        alpha(ispecies) = dwellTime * trapCaptureCrossSection[ispecies] * thermalVelocity * pow(fullWellSaturationLimit, beta) 
-                            / (2.0 * maxVolumePerPixel);
+        // Interpolate between the BOL and EOL to get the trap density corresponding to the current `internalTime`
+
+        parameters.trapDensity[species] = meanTrapDensityBOL[species]
+                                          + (meanTrapDensityEOL[species] - meanTrapDensityBOL[species]) * internalTime / missionDuration;
+
+        // Eq. (23) of Short et al. (2013)
+
+        parameters.alpha[species] = dwellTime * trapCaptureCrossSection[species] * thermalVelocity * pow(fullWellSaturationLimit, beta)
+                                    / (2.0 * maxVolumePerPixel);
+
+        parameters.releaseFraction[species] = 1.0 - exp(-dwellTime / releaseTime[species]);
     }
 
-    // Loop over all rows of the pixel/smearing Map.
-    // For each row, the computations are done for all columns simultaneously.
+    return parameters;
+}
 
-    for (int irow= 0; irow < numRowsCTI; irow++)
+
+
+
+
+
+
+/**
+ * \brief: Transfer the CCD rows [firstCcdRow, endCcdRow), which are not simulated pixel by pixel, to set the
+ *         trap occupancy for the rows that follow them in the readout. They contain the background and, where
+ *         columnStarMap covers them, the stars along the columns of the subfield. Rows that are not exposed
+ *         only have dark signal.
+ *
+ * \param firstCcdRow:   First CCD row to transfer
+ * \param endCcdRow:     CCD row after the last one to transfer
+ * \param parameters:    Parameters of the Short et al. (2013) model, see getShort2013Parameters()
+ * \param occupiedTraps: Occupied traps per species (rows) and column (columns), updated by this function
+ */
+
+void Detector::transferBufferRowsShort2013(unsigned int firstCcdRow, unsigned int endCcdRow,
+                                           const Short2013Parameters &parameters, arma::Mat<float> &occupiedTraps)
+{
+    if (firstCcdRow >= endCcdRow)
+        return;
+
+    const arma::Row<float> background = estimateBackgroundPerColumn();
+    const arma::Row<float> darkSignal(numColumnsPixelMap, arma::fill::value(static_cast<float>(meanDarkSignalPixelMap)));
+
+    for (unsigned int ccdRow = firstCcdRow; ccdRow < endCcdRow; ccdRow++)
     {
-        // Loop over all trap species
-        for (int ispecies = 0; ispecies < numTrapSpecies; ispecies++)
+        arma::Row<float> charge = (ccdRow < firstRowExposed) ? darkSignal : background;
+
+        // Add the stars along the columns, for the rows on columnStarMap
+
+        const int mapRow = (int)ccdRow - columnStarMapFirstRow;
+
+        if (includesColumnStarsForCTI() && (ccdRow >= firstRowExposed) && (mapRow >= 0) && (mapRow < (int)columnStarMap.n_rows))
         {
-            // Interpolate between the BOL and EOL to get the trap density for species k corresponding to the current `internalTime`
-
-            arma::Mat<float> currentTrapDensityMap = (meanTrapDensityBOL[ispecies] 
-                                                       + (meanTrapDensityEOL[ispecies] - meanTrapDensityBOL[ispecies]) * internalTime / missionDuration) 
-                                                     * (*radiation);
-
-            // At the end of every exposure, right before the readout, assume that all traps of every species are occupied. 
-            // Given the fast capture times, this seems a reasonable assumption.
-
-            if (irow == 0) {
-                (*numberOfOccupiedTraps).row(ispecies) = currentTrapDensityMap.row(irow);
-            }
-            
-            // Compute the accumulated number of traps that the charges will cross during the transfer. 
-            // We loop over all the rows that will be crossed as a double to increase accuracy.
-
-            arma::Row<double> totalTrapsAsDouble(numColumnsPixelMap, arma::fill::zeros);
-
-            for (int row = 0; row < irow + 1; row++)
-            {
-                totalTrapsAsDouble = totalTrapsAsDouble + currentTrapDensityMap.row(irow);
-            }
-
-            double valueRow = (meanTrapDensityBOL[ispecies] + (meanTrapDensityEOL[ispecies] - meanTrapDensityBOL[ispecies]) * internalTime / missionDuration);
-            arma::Row<double> uniformRow(numColumnsPixelMap, arma::fill::ones);
-            totalTrapsAsDouble += zeroPointRow * uniformRow * valueRow;
-
-            // We convert the Row<double> into Row<float>
-
-            arma::Row<float> totalTraps = arma::conv_to<arma::Row<float>>::from(totalTrapsAsDouble);
-
-
-            // Compute the number of electrons captured in a trap, according to Eq. (22)-(23) of Short et al. (2013).
-            // Note that Armadillo uses % for elementwise multiplication.
-            // numberOfOccupiedTraps is a NumTrapSpecies x NumColumns matrix.
-
-            gamma = 2 * totalTraps / pow(fullWellSaturationLimit, beta) / (1 + beta); // +1 as row = 0 also has to be transferred once
-            
-            numberOfCapturedElectrons =
-                (gamma % arma::pow((*matMap).row(irow), beta) - (*numberOfOccupiedTraps).row(ispecies)) 
-                / (gamma % arma::pow((*matMap).row(irow), beta - 1) + 1) 
-                % (1 - arma::exp(-alpha(ispecies) * arma::pow((*matMap).row(irow), 1 - beta)));
-
-            // Captured electron numbers can't be negative, so clip negative value to zero.
-
-            arma::Col<arma::uword> isNegative = arma::find(numberOfCapturedElectrons < 0.0);
-            numberOfCapturedElectrons(isNegative).zeros();
-            numberOfCapturedElectrons.elem(find_nonfinite(numberOfCapturedElectrons)).zeros();
-
-            // Update the number of occupied traps with the estimated number of captured electrons
-
-            (*numberOfOccupiedTraps).row(ispecies) += numberOfCapturedElectrons;
-
-            // Correct the number of occupied traps with the electrons that were released again during the charge transfer time.
-
-            numberOfReleasedElectrons = (*numberOfOccupiedTraps).row(ispecies) * (1-exp(-dwellTime/releaseTime[ispecies]));
-            (*numberOfOccupiedTraps).row(ispecies) -= numberOfReleasedElectrons;
-
-            // Add the electron excess to the current pixel value
-
-            (*matMap).row(irow) += numberOfReleasedElectrons - numberOfCapturedElectrons;
+            charge += columnStarMap.row(mapRow);   // [e-]
+            charge = arma::clamp(charge, 0.0f, static_cast<float>(fullWellSaturationLimit));
         }
+
+        const arma::Row<double> crossedRadiation = arma::conv_to<arma::Row<double>>::from(crossedRadiationMap.row(ccdRow));
+
+        transferRowShort2013(charge, crossedRadiation, parameters.trapDensity, parameters.alpha, parameters.releaseFraction, occupiedTraps);
+    }
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Apply the effect of the charge-transfer inefficiency to the pixel map and the smearing map (the
+ *         parallel over-scan rows), using the model described in Short et al., MNRAS 430, 3078-3085 (2013).
+ *         Only parallel readout is taken into account here.
+ *
+ * \details The rows are transferred in the order of the readout, and the trap occupancy left by each row is
+ *          carried to the next one:
+ *          1. the numCTIBufferRows CCD rows below the subfield (background and stars along the columns),
+ *          2. the subfield,
+ *          3. the numCTIBufferRows CCD rows below the top of the CCD, or fewer if the subfield is closer to the
+ *             top (background and, where columnStarMap covers them, stars along the columns),
+ *          4. the over-scan rows, right after the top row of the CCD.
+ *          The traps only remember the last ~200 rows (for the default release times), so the rows between the
+ *          subfield and the top buffer are skipped. Every row crosses the traps of its own column, given by
+ *          crossedRadiationMap; the over-scan rows cross the whole column.
+ *
+ * \note The readout register is assumed to be right next to row [0] of the pixel map.
+ *       The maps need to be in [e-], not in [ADU]
+ *
+ * \pre Pixel unit in the pixel map: [electrons].
+ * \pre Pixel unit in the smearing map: [electrons].
+ * \pre No bias register map, unless cosmics have been added to it.
+ *
+ * \post Pixel unit in the pixel map: [electrons].
+ * \post Pixel unit in the smearing map: [electrons].
+ * \post No bias register map, unless cosmics have been added to it.
+ */
+
+void Detector::applyShort2013CTImodel()
+{
+    const Short2013Parameters parameters = getShort2013Parameters();
+
+    // Occupied traps per species (rows) and column (columns), summed over all pixels a charge packet crosses.
+    // The traps are empty before the readout; the buffer rows below the subfield set their occupancy.
+
+    arma::Mat<float> occupiedTraps(numTrapSpecies, numColumnsPixelMap, arma::fill::zeros);
+
+    // 1. The rows below the subfield
+
+    const unsigned int firstBufferRow = (subFieldZeroPointRow > numCTIBufferRows) ? subFieldZeroPointRow - numCTIBufferRows : 0;
+
+    transferBufferRowsShort2013(firstBufferRow, subFieldZeroPointRow, parameters, occupiedTraps);
+
+    // 2. The subfield
+
+    for (unsigned int row = 0; row < numRowsPixelMap; row++)
+    {
+        arma::Row<float> charge = pixelMap.row(row);
+        const arma::Row<double> crossedRadiation = arma::conv_to<arma::Row<double>>::from(crossedRadiationMap.row(subFieldZeroPointRow + row));
+
+        transferRowShort2013(charge, crossedRadiation, parameters.trapDensity, parameters.alpha, parameters.releaseFraction, occupiedTraps);
+
+        pixelMap.row(row) = charge;
     }
 
-    if (map == "smearingMap")
+    // No over-scan rows (e.g. partial readout): done
+
+    if (numRowsSmearingMap == 0)
+        return;
+
+    // 3. The rows below the top of the CCD. If the subfield reaches the top, there are none.
+
+    const unsigned int endSubfield = subFieldZeroPointRow + numRowsPixelMap;
+    const unsigned int firstTopBufferRow = max(endSubfield, (numRows > numCTIBufferRows) ? numRows - numCTIBufferRows : 0u);
+
+    transferBufferRowsShort2013(firstTopBufferRow, numRows, parameters, occupiedTraps);
+
+    // 4. The over-scan rows, read out right after the top row of the CCD, with the trap occupancy it left.
+    //    Every over-scan row crosses the whole column.
+
+    const arma::Row<double> wholeColumn = arma::conv_to<arma::Row<double>>::from(crossedRadiationMap.row(numRows - 1));
+
+    for (unsigned int row = 0; row < numRowsSmearingMap; row++)
     {
-        *numberOfOccupiedTraps = (*numberOfOccupiedTraps) / ( (4510. + (float)numRowsSmearingMap) / ((float)subFieldZeroPointRow + 1.));
+        arma::Row<float> charge = smearingMap.row(row);
+
+        transferRowShort2013(charge, wholeColumn, parameters.trapDensity, parameters.alpha, parameters.releaseFraction, occupiedTraps);
+
+        smearingMap.row(row) = charge;
     }
 }
 
@@ -2648,6 +3141,13 @@ void Detector::applyOpenShutterSmearing(float exposureTime)
 
     openShutterSmearing += openShutterSmearingOutsideSubField;
 
+    // The stars outside the subfield, along its columns (if included)
+
+    if (includesColumnStarsForSmearing() && (columnStarFluxPerColumn.n_elem == numColumnsPixelMap))
+    {
+        openShutterSmearing += getColumnStarFluxOutsideSubfield();   // [e-]
+    }
+
     // Fast camera: lower half of the CCD is shielded off -> no contribution to open-shutter smearing here
 
     arma::Row<float> openShutterSmearingTime = arma::conv_to<arma::Row<float>>::from(numExposedRowsInFOV + numRowsSmearingMap) /
@@ -2656,6 +3156,7 @@ void Detector::applyOpenShutterSmearing(float exposureTime)
     arma::Row<float> factor = openShutterSmearingTime % arma::pow(arma::conv_to<arma::Row<float>>::from(numExposedRowsInFOV), -1) / exposureTime;
 
     openShutterSmearing %= factor;
+    openShutterSmearingPerColumn = openShutterSmearing;
 
     // Add the effect of the open-shutter smearing to the pixel map
 
@@ -3618,18 +4119,21 @@ void Detector::initHDF5Groups()
  */ 
 void Detector::writeBadPixelMapToHDF5()
 {
-    arma::Mat<float> badPixelCCDMap =
-        arma::conv_to<arma::Mat<float>>::from(badPixelMap);
-    badPixelCCDMap.transform([](double val) {return (val > 0.5) ? 0. : 1.; });
-    hdf5File.writeArray("/BadPixelMap", "CCD", badPixelCCDMap);
+    // In badPixelMap a good pixel is 1 and a bad pixel is 0. In the HDF5 file it is the other way around.
+
+    arma::Mat<int> badPixelCCDMap = 1 - badPixelMap;
+
+    // The map of the entire CCD is large but consists mostly of zeros, so compress it
+
+    const bool compress = true;
+    hdf5File.writeArray("/BadPixelMap", "CCD", badPixelCCDMap, compress);
 
     unsigned int subFieldLastPointRow = subFieldZeroPointRow + numRowsPixelMap;
     unsigned int subFieldLastPointColumn = subFieldZeroPointColumn + numColumnsPixelMap;
 
 
-    arma::Mat<float> badPixelSubfieldMap =
-        arma::conv_to<arma::Mat<float>>::from(
-                badPixelCCDMap.submat(subFieldZeroPointRow, subFieldZeroPointColumn, subFieldLastPointRow - 1, subFieldLastPointColumn - 1));
+    arma::Mat<int> badPixelSubfieldMap =
+        badPixelCCDMap.submat(subFieldZeroPointRow, subFieldZeroPointColumn, subFieldLastPointRow - 1, subFieldLastPointColumn - 1);
 
     hdf5File.writeArray("/BadPixelMap", "Subfield", badPixelSubfieldMap);
 }

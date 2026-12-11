@@ -63,7 +63,8 @@ class HDF5File
         virtual void writeArray(string groupName, string arrayName, float*        array, int size);
         virtual void writeArray(string groupName, string arrayName, double*       array, int size);
         template <typename T>
-        void writeArray(string groupName, string arrayName, const arma::Mat<T> &A);
+        void writeArray(string groupName, string arrayName, const arma::Mat<T> &A,
+                        const H5::DSetCreatPropList &propList = H5::DSetCreatPropList::DEFAULT);
         template <typename T>
         void writeArray(string groupName, string arrayName, int timeStep,
 			const arma::Mat<T> &data);
@@ -72,6 +73,7 @@ class HDF5File
 
         virtual void writeArray(string groupName, string arrayName, const arma::Mat<float>& A);
         virtual void writeArray(string groupName, string arrayName, const arma::Mat<uint16_t>& A);
+        virtual void writeArray(string groupName, string arrayName, const arma::Mat<int>& A, bool compress = false);
 
         double readDoubleGroupAttribute(string groupName, string attributeName);
         int readIntegerGroupAttribute(string groupName, string attributeName);
