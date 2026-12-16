@@ -48,6 +48,11 @@ DetectorWithMappedPSF::DetectorWithMappedPSF(ConfigurationParameters &configPara
 
     configure(configParam);
 
+    // The inverse of the mapped field distortion is a slow search: keep the undistorted
+    // coordinates of the pixels of the stars along the subfield columns.
+
+    cacheColumnStarCoordinates = true;
+
     // Create the groups in the HDF5 file where the different maps (i.e. pixel map,
     // bias register map, smearing map, etc.) will be saved. This needs to be done
     // BEFORE other methods write arrays to HDF5.
@@ -232,6 +237,10 @@ void DetectorWithMappedPSF::setPsfForSubfield()
     // need to be recomputed every convolution.
 
     convolver.initialise(numRowsSubPixelMap, numColumnsSubPixelMap, psfMap);
+
+    // The convolver for the stars along the columns is initialised when it is first needed
+
+    columnStarStampSize = 0;
 }
 
 
@@ -496,19 +505,6 @@ double DetectorWithMappedPSF::takeExposure(int exposureNr, double startTime, dou
     Log.info("DetectorWithMappedPSF: Integrating light for exposure " + to_string(exposureNr) + " with exposure time = " + to_string(exposureTime));
 
     integrateLight(exposureNr, startTime, exposureTime);
-
-    // If this is the first exposure, we should initialize the number of occupied traps.
-    // This can only be done after the detector
-    // has been exposed to the skybackground.
-    // => Check if CTI is included && We use the Short2013 model
-
-    if (exposureNr == beginExposureNr) {
-      if (includeCTIeffects &&
-          (CTImodel == "Short2013" || CTImodel == "Short2013FromFile"))
-      {
-          setInitialNumberOfOccupiedTraps(numberOfOccupiedTrapsPixelMap);
-      }
-    }
 
     // Include noise effects like readout noise, photon noise, full well saturation, etc.
     // Note: readOut() needs the exposure time to compute the open shutter smearing.
@@ -790,7 +786,7 @@ tuple<bool, double, double> DetectorWithMappedPSF::addFlux(double xFP, double yF
             // - charge diffusion: kernel width -> configuration parameter "ChargeDiffusionStrength" [pixels]
             // - jitter smoothing: kernel width = 0.5 sub-pixels
 
-            applyDiffusionKernel(subpixRow, subpixColumn, flux);
+            applyDiffusionKernel(subPixelMap, subpixRow, subpixColumn, flux);
         }
         else
         {
@@ -886,7 +882,7 @@ tuple<bool, double, double> DetectorWithMappedPSF::addExtendedGhost(double x0, d
  *
  * \param flux: Flux for which to apply charge diffusion or jitter smoothing [photons].
  */
-void DetectorWithMappedPSF::applyDiffusionKernel(double subpixRow, double subpixColumn, double flux)
+void DetectorWithMappedPSF::applyDiffusionKernel(arma::Mat<float> &map, double subpixRow, double subpixColumn, double flux)
 {
     int sx = subpixColumn - (diffusionKernelImageSize - 1) / 2;
     int sy = subpixRow - (diffusionKernelImageSize - 1) / 2;
@@ -909,13 +905,216 @@ void DetectorWithMappedPSF::applyDiffusionKernel(double subpixRow, double subpix
 
     // Add the flux to the sub-pixel map
 
-    arma::span rowSpan = arma::span(max(0, sy), min((int)numRowsSubPixelMap, sy + diffusionKernelImageSize) - 1);
-    arma::span columnSpan = arma::span(max(0, sx), min((int)numColumnsSubPixelMap, sx + diffusionKernelImageSize) - 1);
+    arma::span rowSpan = arma::span(max(0, sy), min((int)map.n_rows, sy + diffusionKernelImageSize) - 1);
+    arma::span columnSpan = arma::span(max(0, sx), min((int)map.n_cols, sx + diffusionKernelImageSize) - 1);
 
-    arma::span xSpan = arma::span(max(0, sx) - sx, min((int)numColumnsSubPixelMap, sx + diffusionKernelImageSize) - sx - 1);
-    arma::span ySpan = arma::span(max(0, sy) - sy, min((int)numRowsSubPixelMap, sy + diffusionKernelImageSize) - sy - 1);
+    arma::span xSpan = arma::span(max(0, sx) - sx, min((int)map.n_cols, sx + diffusionKernelImageSize) - sx - 1);
+    arma::span ySpan = arma::span(max(0, sy) - sy, min((int)map.n_rows, sy + diffusionKernelImageSize) - sy - 1);
 
-    subPixelMap(rowSpan, columnSpan) += diffusionKernel(ySpan, xSpan) * flux;
+    map(rowSpan, columnSpan) += diffusionKernel(ySpan, xSpan) * flux;
+}
+
+
+
+
+
+
+
+
+
+/**
+ * \brief: Add a star outside the subfield, along its columns, to the column star map. The star goes
+ *         through the same steps as a star in the subfield: it is put on a sub-pixel map (with charge
+ *         diffusion or jitter smoothing, if included), convolved with the PSF of the subfield, and
+ *         rebinned to pixels. To keep this cheap, a small sub-pixel stamp around the star is used
+ *         instead of the whole column.
+ *
+ * \param xFP:    X-coordinate of the star in the focal plane [mm]
+ * \param yFP:    Y-coordinate of the star in the focal plane [mm]
+ * \param row:    Real-valued CCD row of the star [pixels]
+ * \param column: Real-valued column of the star, relative to the first column of the subfield [pixels]
+ * \param flux:   Flux of the star during the exposure [photons]
+ */
+
+void DetectorWithMappedPSF::addStarToColumnMap(double xFP, double yFP, double row, double column, double flux)
+{
+    initialiseColumnStarStamp();
+
+    // Position of the stamp on the column star map, and of the star in the stamp
+
+    const int firstRow = (int)floor(row) - (int)columnStarStampSize / 2;
+    const int firstColumn = (int)floor(column) - (int)columnStarStampSize / 2;
+
+    const double subpixRow = (row - firstRow) * numSubPixelsPerPixel;
+    const double subpixColumn = (column - firstColumn) * numSubPixelsPerPixel;
+
+    // Same steps as in addFlux() and convolveWithPsf()
+
+    columnStarStamp.zeros();
+
+    if (includeChargeDiffusion || includeJitterSmoothing)
+    {
+        applyDiffusionKernel(columnStarStamp, subpixRow, subpixColumn, flux);
+    }
+    else
+    {
+        columnStarStamp((int)floor(subpixRow), (int)floor(subpixColumn)) += flux;
+    }
+
+    if (includeConvolution)
+    {
+        columnStarConvolver.convolve(columnStarStamp, columnStarStamp);
+    }
+
+    // Rebin to pixels and add to the column star map
+
+    for (unsigned int stampRow = 0; stampRow < columnStarStampSize; stampRow++)
+    {
+        const int mapRow = firstRow + (int)stampRow;
+
+        if ((mapRow < 0) || (mapRow >= (int)columnStarMap.n_rows)) continue;
+
+        for (unsigned int stampColumn = 0; stampColumn < columnStarStampSize; stampColumn++)
+        {
+            const int mapColumn = firstColumn + (int)stampColumn;
+
+            if ((mapColumn < 0) || (mapColumn >= (int)columnStarMap.n_cols)) continue;
+
+            columnStarMap(mapRow, mapColumn) += arma::accu(columnStarStamp.submat(stampRow * numSubPixelsPerPixel, stampColumn * numSubPixelsPerPixel,
+                                                                                  (stampRow + 1) * numSubPixelsPerPixel - 1,
+                                                                                  (stampColumn + 1) * numSubPixelsPerPixel - 1));
+        }
+    }
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Initialise the sub-pixel stamp for the stars along the columns, its convolver, and the sum
+ *         over the rows of the PSF, if this was not done yet for the current PSF. The stamp must hold
+ *         the PSF and the diffusion kernel around the star, plus a margin.
+ */
+
+void DetectorWithMappedPSF::initialiseColumnStarStamp()
+{
+    if (columnStarStampSize != 0)
+        return;
+
+    const unsigned int kernelSize = (includeChargeDiffusion || includeJitterSmoothing) ? diffusionKernelImageSize : 1;
+    const unsigned int psfSize = max(psfMap.n_rows, psfMap.n_cols);
+
+    columnStarStampSize = (psfSize + kernelSize + numSubPixelsPerPixel - 1) / numSubPixelsPerPixel + 4;
+    columnStarStamp.zeros(columnStarStampSize * numSubPixelsPerPixel, columnStarStampSize * numSubPixelsPerPixel);
+
+    if (includeConvolution)
+        columnStarConvolver.initialise(columnStarStamp.n_rows, columnStarStamp.n_cols, psfMap);
+
+    columnStarPsfProfile = arma::sum(psfMap, 0);
+}
+
+
+
+
+
+
+
+/**
+ * \brief: Add a star outside the subfield, along its columns, to the flux per column
+ *         (columnStarFluxPerColumn). The result is the sum over the rows of what addStarToColumnMap()
+ *         would add to the column star map, but it is computed in one dimension: the sum over the rows
+ *         of a 2D convolution is the 1D convolution of the sums over the rows. The diffusion kernel is
+ *         the same as in addStarToColumnMap() (it depends on the sub-pixel position of the star in both
+ *         directions), so it is put on a strip that is just high enough for it, at the same fractional
+ *         sub-pixel row. The convolution uses the same centre of the PSF as the Convolver class.
+ *
+ * \param xFP:    X-coordinate of the star in the focal plane [mm]
+ * \param yFP:    Y-coordinate of the star in the focal plane [mm]
+ * \param row:    Real-valued CCD row of the star [pixels]
+ * \param column: Real-valued column of the star, relative to the first column of the subfield [pixels]
+ * \param flux:   Flux of the star during the exposure [photons]
+ */
+
+void DetectorWithMappedPSF::addStarToColumnProfile(double xFP, double yFP, double row, double column, double flux)
+{
+    initialiseColumnStarStamp();
+
+    // Same position of the star in the stamp as in addStarToColumnMap()
+
+    const int firstRow = (int)floor(row) - (int)columnStarStampSize / 2;
+    const int firstColumn = (int)floor(column) - (int)columnStarStampSize / 2;
+
+    const double subpixRow = (row - firstRow) * numSubPixelsPerPixel;
+    const double subpixColumn = (column - firstColumn) * numSubPixelsPerPixel;
+
+    const int numSubColumns = columnStarStamp.n_cols;
+
+    // Flux of the star per sub-pixel column, before the convolution
+
+    vector<double> starColumns(numSubColumns, 0.0);
+
+    if (includeChargeDiffusion || includeJitterSmoothing)
+    {
+        columnStarKernelStrip.zeros(diffusionKernelImageSize, numSubColumns);
+
+        const double stripRow = (diffusionKernelImageSize - 1) / 2 + (subpixRow - floor(subpixRow));
+        applyDiffusionKernel(columnStarKernelStrip, stripRow, subpixColumn, flux);
+
+        const arma::Row<float> kernelColumns = arma::sum(columnStarKernelStrip, 0);
+
+        for (int j = 0; j < numSubColumns; j++)
+            starColumns[j] = kernelColumns(j);
+    }
+    else
+    {
+        starColumns[(int)floor(subpixColumn)] += flux;
+    }
+
+    // Convolution with the sum over the rows of the PSF: out[j] = sum_m psf[m] * in[j - m + centre]
+
+    vector<double> convolved;
+
+    if (includeConvolution)
+    {
+        convolved.assign(numSubColumns, 0.0);
+
+        const int numPsfColumns = columnStarPsfProfile.n_elem;
+        const int centre = numPsfColumns / 2;
+
+        for (int j = 0; j < numSubColumns; j++)
+        {
+            for (int m = 0; m < numPsfColumns; m++)
+            {
+                const int k = j - m + centre;
+
+                if ((k >= 0) && (k < numSubColumns))
+                    convolved[j] += columnStarPsfProfile(m) * starColumns[k];
+            }
+        }
+    }
+    else
+    {
+        convolved = starColumns;
+    }
+
+    // Rebin to pixels and add to the flux per column
+
+    for (unsigned int stampColumn = 0; stampColumn < columnStarStampSize; stampColumn++)
+    {
+        const int mapColumn = firstColumn + (int)stampColumn;
+
+        if ((mapColumn < 0) || (mapColumn >= (int)columnStarFluxPerColumn.n_elem)) continue;
+
+        double pixelFlux = 0.0;
+
+        for (unsigned int k = 0; k < numSubPixelsPerPixel; k++)
+            pixelFlux += convolved[stampColumn * numSubPixelsPerPixel + k];
+
+        columnStarFluxPerColumn(mapColumn) += pixelFlux;
+    }
 }
 
 
@@ -1433,6 +1632,34 @@ void DetectorWithMappedPSF::applyInverseDistortion(double &x, double &y)
 
 
 /**
+ * \brief: Return the largest field distortion in the distortion map, for the points of the map within
+ *         the radius of 80 mm in the focal plane, up to which applyDistortion() applies the distortion.
+ *
+ * \return Largest distance between the undistorted and distorted focal-plane coordinates [mm]
+ */
+
+double DetectorWithMappedPSF::getMaxMappedFieldDistortion()
+{
+    double maxDistortion = 0.0;     // [mm]
+
+    for (auto const& coordinates : distortionMap)
+    {
+        if (hypot(coordinates[0], coordinates[1]) <= 80.0)
+        {
+            maxDistortion = max(maxDistortion, hypot(coordinates[2] - coordinates[0], coordinates[3] - coordinates[1]));
+        }
+    }
+
+    return maxDistortion;
+}
+
+
+
+
+
+
+
+/**
  *\brief Generate throughput map, containing for each sub-field pixel the combined throughput efficiency
  *       of vignetting, polarisation, particulate & molecular contamination, and quantum efficiency.  Each
  *       array value is a value between 0 and 1.
@@ -1456,15 +1683,6 @@ void DetectorWithMappedPSF::generateThroughputMap()
         mechanicalVignettingMask.fill(1);
 
     double xFPmmUndistorted, yFPmmUndistorted;         // Undistorted focal plan coordinates [mm]
-    double angle;                                      // Gnomonic radial distance from the optical axis [rad]
-    double relativeTransmissivityVariation;
-
-
-//    const double refAnglePolarizationRadians = deg2rad(refAnglePolarization);       // Reference angle for the polarisation efficiency [radians]
-//    const double acosPolarizationEfficiency = acos(polarizationEfficiency);
-
-//    const double refAngleQuantumEfficiencyRadians = deg2rad(refAngleQE);     // Reference angle for the quantum efficiency [radians]
-//    const double acosQuantumEfficiency = acos(relativeRefEfficiencyQE);        // Relative efficiency due to the angle dependency of the QE at the reference angle
 
     if (includeRelativeTransmissivity || includePolarization || includeQuantumEfficiency)
     {
@@ -1474,70 +1692,32 @@ void DetectorWithMappedPSF::generateThroughputMap()
         {
             for (unsigned int column = 0; column < numColumnsPixelMap; column++)
             {
-
-                // Distorted pixel coordinates (in the detector) -> distorted focal-plane coordinates
+                // Undistorted focal-plane coordinates of the pixel (computed in fillBackgroundMap())
 
                 xFPmmUndistorted = unDistortedX(row, column);
                 yFPmmUndistorted = unDistortedY(row, column);
 
-                // Angular distance [radians] of the pixel from the optical axis
+                throughputMap(row, column) = getThroughputEfficiency(xFPmmUndistorted, yFPmmUndistorted);
 
-                angle = camera.getGnomonicRadialDistanceFromOpticalAxis(xFPmmUndistorted, yFPmmUndistorted);  // [radians]
+                // Pixels outside the FOV are not exposed (mechanical vignetting)
 
-                if (includeRelativeTransmissivity)
+                if (includeRelativeTransmissivity && includeOpenShutterSmearing
+                    && (camera.getGnomonicRadialDistanceFromOpticalAxis(xFPmmUndistorted, yFPmmUndistorted) >= radiusFOV))
                 {
-                    if (angle >= radiusFOV)
-                    {
-                        throughputMap(row, column) = 0.0;
-
-                        if (includeOpenShutterSmearing)
-                            mechanicalVignettingMask(row, column) = 0;
-                    }
-
-                    else
-                    {
-                        angle = rad2deg(angle); // [degrees]
-                        relativeTransmissivityVariation = (  relTransmissivityCoefVector[0] * pow(angle, 2)
-                                                           + relTransmissivityCoefVector[1] * pow(angle, 4)
-                                                           + relTransmissivityCoefVector[2] * pow(angle, 6)) / 100.;
-
-                        throughputMap(row, column) *= (1 - relativeTransmissivityVariation);
-                    }
+                    mechanicalVignettingMask(row, column) = 0;
                 }
-
-                // Polarisation (Eq. 4-11 in PLATO-DLR-PL-RP-001)
-
-                // NOTE: the polarization is angle dependent, but since no info on this dependency is currently available,
-                //       we assume fow now it is fixed over the entire FOV.
-
-                if (includePolarization)
-                    throughputMap(row, column) *= expectedValuePolarization; //cos(angle / refAnglePolarizationRadians * acosPolarizationEfficiency);
-
-                // Quantum efficiency (Eq. 4-12 in PLATO-DLR-PL-RP-001)
-                // Pixel units before: [photons]
-                // Pixel units after: [electrons]
-
-                // NOTE: the QE is angle dependent, but since no info on this dependency is currently available,
-                //       we assume for now it is fixed over the entire FOV.
-
-                if (includeQuantumEfficiency)
-                    throughputMap(row, column) *= meanQE * meanAngleDependencyQE; //(meanQE * cos(angle / refAngleQuantumEfficiencyRadians * acosQuantumEfficiency));
             }
         }
     }
-
-    // Particulate contamination (Sect. 4.2.4.3 in PLATO-DLR-PL-RP-001)
-
-    if (includeParticulateContamination)
+    else
     {
-        throughputMap *= particulateContaminationEfficiency;
-    }
+        // Only the contamination, which is the same over the entire FOV
 
-    // Molecular contamination (Sect. 4.2.4.4 in PLATO-DLR-PL-RP-001)
+        if (includeParticulateContamination)
+            throughputMap *= particulateContaminationEfficiency;
 
-    if (includeMolecularContamination)
-    {
-        throughputMap *= molecularContaminationEfficiency;
+        if (includeMolecularContamination)
+            throughputMap *= molecularContaminationEfficiency;
     }
 }
 

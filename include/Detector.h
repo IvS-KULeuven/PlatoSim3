@@ -91,12 +91,23 @@ class Detector: public HDF5Writer
         virtual tuple<bool, double, double> addExtendedGhost(double xFP, double yFP, double radius, double flux) = 0;
 
         bool isInPixelMap(double row, double column);
+
+        bool includesColumnStars();
+        bool includesColumnStarsForCTI();
+        bool includesColumnStarsForSmearing();
+        double getColumnStarsMagnitudeLimit();
+        vector<tuple<double, double, double, double, double, double>> getFocalPlaneCoordinatesOfColumnStripSegments();
+        void resetColumnStarMap();
+        bool addColumnStar(double xFP, double yFP, double xFPundistorted, double yFPundistorted, double flux);
+        void applyThroughputToColumnStars();
+        double getThroughputEfficiency(double xFPmmUndistorted, double yFPmmUndistorted);
+        pair<double, double> pixelToUndistortedFocalPlaneCoordinates(double row, double column);
         bool isInSubfield(double xFPmm, double yFPmm);
         bool constantSkyBackground;
 
         double getReadoutTimeBeforeNextExposure();
         virtual void applyDistortion(double &, double &){};
-        virtual void applyInverseDistortion(double &, double &){};
+        virtual void applyInverseDistortion(double &xFPmm, double &yFPmm);
         void addBackgroundMapToPixelMap(Camera &camera, double startTime);
         void addStraylightToPixelMap(double startTime);
 
@@ -122,7 +133,6 @@ class Detector: public HDF5Writer
         virtual void applyFullWellSaturation();
         virtual void applyCTI();
         virtual void applyChargeInjection();
-        virtual void setInitialNumberOfOccupiedTraps(arma::Mat<float> &numberOfOccupiedTraps);
         virtual void applyOpenShutterSmearing(float exposureTime);
         virtual void addReadoutNoise();
         virtual void applyQuantisation();
@@ -141,7 +151,24 @@ class Detector: public HDF5Writer
 
         StrayLight *straylight;
         void applySimpleCTImodel();
-        void applyShort2013CTImodel(string map);
+        struct Short2013Parameters
+        {
+            vector<double> trapDensity;          // Mean trap density for each species at the current time [traps/pixel]
+            vector<double> alpha;                // Capture parameter of Eq. (23) of Short et al. (2013) for each species
+            vector<double> releaseFraction;      // Fraction of the occupied traps that release during one line transfer, for each species
+        };
+        void applyShort2013CTImodel();
+        Short2013Parameters getShort2013Parameters();
+        void transferBufferRowsShort2013(unsigned int firstCcdRow, unsigned int endCcdRow,
+                                         const Short2013Parameters &parameters, arma::Mat<float> &occupiedTraps);
+        void transferRowShort2013(arma::Row<float> &charge, const arma::Row<double> &crossedRadiation,
+                                  const vector<double> &trapDensity, const vector<double> &alpha,
+                                  const vector<double> &releaseFraction, arma::Mat<float> &occupiedTraps);
+        arma::Row<float> estimateBackgroundPerColumn();
+        double getMeanThroughputEfficiency();
+        virtual void addStarToColumnMap(double xFP, double yFP, double row, double column, double flux) = 0;
+        virtual void addStarToColumnProfile(double xFP, double yFP, double row, double column, double flux) = 0;
+        arma::Row<float> getColumnStarFluxOutsideSubfield();
         void makeSubGroupForCosmics(string field, int exposureNr);
 
         void applyParticulateContamination();
@@ -195,7 +222,7 @@ class Detector: public HDF5Writer
                                                  // vignetting, particulate & molecular
                                                  // contamination, and quantum efficiency
         arma::Mat<int> badPixelMap;
-    
+
 
         double missionDuration;                  // Duration of the PLATO Mission, used for degrading parameters      [s]
 
@@ -232,7 +259,7 @@ class Detector: public HDF5Writer
                                                  // in the subfield
         bool includeStraylight;                  // Wheter or not to include straylight
                                                  // in the subfield
-        bool includeBadPixelMap; 
+        bool includeBadPixelMap;
         bool includeCosmicsInSmearingMap;        // Whether or not to include cosmic hits in the (physical) overscan region
         bool includeCosmicsInBiasMap;            // Whether or not to include cosmic hits in the (virtual) prescan region
         double cosmicHitRate;				     // Cosmic hit rate [events / cm^2 / s]
@@ -298,7 +325,7 @@ class Detector: public HDF5Writer
         bool writeBackgroundMap;                  // Wheter or not to write the background map to the HDF5 file.
         bool writeSmearingMaps;                  // Whether or not to write the smearing maps to the HDF5 file, for each exposure
         bool writeThroughputMaps;                // Whether or not to write the throughput maps to the HDF5 file, for each exposure
-        bool writeFlatfieldMap;                  // Whether or not to write the flatfield map to the HDF5 file, for each exposure  
+        bool writeFlatfieldMap;                  // Whether or not to write the flatfield map to the HDF5 file, for each exposure
         bool writeCosmics;                       // Whether or not to write the cosmics row, column and flux to the HDF5 file, for each exposure
         bool writeCTI;                           // Whether or not to write the BOL/EOL trap density maps
                                                  // for each species to the HDF5 file
@@ -316,9 +343,25 @@ class Detector: public HDF5Writer
 
         HDF5File CTIFile;                        // Input CTI file with the trap density maps, contains the info below.
         arma::Mat<float> radiationMap;           // Normalized radiation map for the subfield under consideration [p+ / s]
-        arma::Mat<float> radiationSmearingMap;   // Normalized radiation map for the smearing map under consideration [p+ / s]
-        arma::Mat<float> numberOfOccupiedTrapsPixelMap;      // Number of occupied traps in the Short2013 CTI model, when specified in ...
-        arma::Mat<float> numberOfOccupiedTrapsSmearingMap;   // ... a file, to allow a for spatially varying trap density.
+        arma::Mat<float> crossedRadiationMap;    // For each CCD row (rows) and subfield column (columns): the normalized radiation map summed
+                                                 // over CCD rows 0..row, i.e. over all pixels a charge packet from that row crosses during the
+                                                 // readout. Times the mean trap density, it gives the number of traps crossed [traps]
+        static const unsigned int numCTIBufferRows = 500;  // Nr of CCD rows below the subfield, and below the top of the CCD (for the over-scan),
+                                                           // that are simulated to set the trap occupancy
+        arma::Row<float> openShutterSmearingPerColumn;     // Open-shutter smearing of the current exposure, for each column [e-]
+        double meanDarkSignalPixelMap;           // Mean dark signal in the pixel map for the current exposure [e-]
+
+        double columnStarsMagnitudeLimit;        // Only stars brighter than this V magnitude are simulated along the columns
+        arma::Mat<float> columnStarMap;          // Stars along the columns of the subfield, close to it: CCD rows from columnStarMapFirstRow x subfield columns [photons, e- after applyThroughputToColumnStars()]
+        int columnStarMapFirstRow = 0;           // CCD row of the first row of columnStarMap [pixels]
+        int columnStarNearFirstRow = 0;          // Stars from this CCD row ... [pixels]
+        int columnStarNearEndRow = 0;            //   ... up to this CCD row (excluded) are added to columnStarMap, the others to columnStarFluxPerColumn [pixels]
+        arma::Row<float> columnStarFluxPerColumn;   // Flux of the stars along the columns of the subfield that are not in columnStarMap, per subfield column [e-]
+        bool cacheColumnStarCoordinates = false; // Keep the undistorted coordinates of the columnStarMap pixels (when their computation is slow)
+        int columnStarCoordinatesFirstRow = 0;   // columnStarMapFirstRow for which columnStarUndistortedX/Y were computed [pixels]
+        arma::Mat<double> columnStarUndistortedX;   // Undistorted focal-plane coordinates of the columnStarMap pixels [mm]
+        arma::Mat<double> columnStarUndistortedY;
+        static const int numColumnStarMarginPixels = 20;   // Stars this far beyond the subfield columns can still put flux in them [pixels]
 
         double chargeInjectionLevel;             // Percentage of the full well to be filled by charge injection [0-100]
         int injectionRowInterval;                // Charge will be injected every XX CCD row [integer: in 1 - numrows] starting from firstInjectedRow.
@@ -372,7 +415,7 @@ class Detector: public HDF5Writer
         mt19937 cosmicIntensityGenerator;
         mt19937 decimalNumCosmicHitsGenerator;
         mt19937 badPixelGenerator;
-    
+
 
         normal_distribution<double> darkSignalDistribution;
         normal_distribution<double> darkNoiseDistribution;
@@ -395,6 +438,7 @@ class Detector: public HDF5Writer
         TemperatureGenerator &temperatureGenerator;
 
         void readCTIinputFile(string ctiInputFile);
+        void computeCrossedRadiationMap(const arma::Mat<float> &fullMap);
 };
 
 arma::Mat<uint16_t> floatToUint(arma::Mat<float> &A, string mapName);
