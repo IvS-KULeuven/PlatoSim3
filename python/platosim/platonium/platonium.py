@@ -709,8 +709,9 @@ class PLATOnium(object):
             alpha, delta, kappa = ut.getPointingField(self.pointingField)
             sim["Platform/Orientation/Angles/RAPointing"]  = alpha
             sim["Platform/Orientation/Angles/DecPointing"] = delta
-            # Solar panel orientation [deg]: Q(N) = {0, 90, 180, 270} + kappa
-            solarPanelOrientationDeg = ut.getSolarPanelOrientation(kappa, self.quarter)
+            # Solar panel orientation [deg]: Q(N) = {0, 90, 180, 270} + kappa (north of the ecliptic)
+            #                                Q(N) = {0, -90, -180, -270} + kappa (south of the ecliptic)
+            solarPanelOrientationDeg = ut.getSolarPanelOrientation(kappa, self.quarter, alpha, delta)
             sim["Platform/Orientation/Angles/SolarPanelOrientation"] = solarPanelOrientationDeg
             # Print to bash
             if self.verbose > 1:

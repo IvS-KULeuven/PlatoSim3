@@ -206,8 +206,23 @@ def sunSkyCoordinatesAwayfromPlatformPointing(raPlatform, decPlatform, solarPane
 
     """Location of Sun w.r.t. platform pointing.
 
-    Derive the location of the Sun which we assume to always be 180 degrees
-    away from the platform pointing in the middle of the total time series.
+    Derive the location of the Sun on the ecliptic, assuming that the solar
+    panels (X_PLM) are facing the Sun for the given roll angle of the platform.
+
+    For a roll angle of zero, the ecliptic longitude of the Sun equals that of the
+    platform pointing for a field north of the ecliptic, and is 180 degrees away
+    from it for a field south of the ecliptic.
+
+    NOTE: The result is approximate (within about 13 degrees for the PLATO long
+    pointing fields), and meant for plotting:
+    - The solar panel orientation is used as if it were a roll angle w.r.t. the
+      ecliptic reference frame (kappa_ec), while PlatoSim defines it w.r.t. the
+      equatorial reference frame (kappa_eq). The neglected difference
+      gamma = kappa_eq - kappa_ec depends only on the platform pointing, and is
+      about -6.5 degrees for LOPS2 and 11.7 degrees for LOPN1.
+    - The roll angle is added directly to the ecliptic longitude, which is only
+      exact for a pointing towards an ecliptic pole.
+    See PLATO-DLR-PL-TN-0111 for the expression of gamma.
 
     Parameters
     ----------
@@ -217,7 +232,8 @@ def sunSkyCoordinatesAwayfromPlatformPointing(raPlatform, decPlatform, solarPane
         Declination of the pointing of the Platform [rad]
     solarPanelOrientation : float
         Orientation of the solar panel [rad]
-        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1,Q2,Q3,Q4)
+        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1, Q2, Q3, Q4)
+        north of the ecliptic, and (0, -pi/2, -pi, -3pi/2) south of the ecliptic
 
     Return
     ------
@@ -228,10 +244,16 @@ def sunSkyCoordinatesAwayfromPlatformPointing(raPlatform, decPlatform, solarPane
     """
 
     lambdaPlatform, betaPlatform = equatorial2ecliptic(raPlatform, decPlatform)
-    lambdaSun = lambdaPlatform - np.pi + solarPanelOrientation
 
-    if (lambdaSun < 0.0):
-        lambdaSun += 2.0 * np.pi
+    # Both the longitude of the Sun at zero roll angle and the direction in which the
+    # roll angle follows the Sun are different north and south of the ecliptic
+
+    if betaPlatform > 0:
+        lambdaSun = lambdaPlatform + solarPanelOrientation
+    else:
+        lambdaSun = lambdaPlatform - np.pi - solarPanelOrientation
+
+    lambdaSun %= 2.0 * np.pi
 
     raSun, decSun = ecliptic2equatorial(lambdaSun, 0.0)
 
@@ -373,7 +395,8 @@ def skyToPlatformCoordinates(raStar, decStar, raPlatform, decPlatform, solarPane
         Declination of the platform roll axis [rad]
     solarPanelOrientation : float
         Orientation of the solar panel [rad]
-        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1,Q2,Q3,Q4)
+        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1, Q2, Q3, Q4)
+        north of the ecliptic, and (0, -pi/2, -pi, -3pi/2) south of the ecliptic
 
     Return
     ------
@@ -436,7 +459,8 @@ def platformToSkyCoordinates(xPLM, yPLM, zPLM, raPlatform, decPlatform, solarPan
         Declination of the platform roll axis [rad]
     solarPanelOrientation : float
         Solar panel orientation [rad]
-        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1,Q2,Q3,Q4)
+        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1, Q2, Q3, Q4)
+        north of the ecliptic, and (0, -pi/2, -pi, -3pi/2) south of the ecliptic
 
     Return
     ------
@@ -519,7 +543,8 @@ def skyToFocalPlaneCoordinates(raStar, decStar,
         Declination of the platform roll axis [rad]
     solarPanelOrientation : float
         Orientation of the solar panel [rad]
-        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1,Q2,Q3,Q4)
+        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1, Q2, Q3, Q4)
+        north of the ecliptic, and (0, -pi/2, -pi, -3pi/2) south of the ecliptic
     tiltAngle : float
         Tilt (altitude) angle of the camera w.r.t. the platform z-axis [rad]
     azimuthAngle : float
@@ -622,7 +647,8 @@ def focalPlaneToSkyCoordinates(xFP, yFP, raPlatform, decPlatform, solarPanelOrie
         Declination of the platform roll axis [rad]
     solarPanelOrientation : float
         Solar panel orientation [rad]
-        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1,Q2,Q3,Q4)
+        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1, Q2, Q3, Q4)
+        north of the ecliptic, and (0, -pi/2, -pi, -3pi/2) south of the ecliptic
     tiltAngle : float
         Tilt (altitude) angle of the camera w.r.t. the platform z-axis [rad]
     azimuthAngle : float
@@ -1614,6 +1640,7 @@ def getCCDandPixelCoordinates(raStar, decStar,
     solarPanelOrientation : float
         Orientation of the solar panel [rad]
         This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1, Q2, Q3, Q4)
+        north of the ecliptic, and (0, -pi/2, -pi, -3pi/2) south of the ecliptic
     tiltAngle : float
         Tilt (altitude) angle of the camera w.r.t. the platform z-axis [rad]
     azimuthAngle : float
@@ -1873,7 +1900,8 @@ def getCameraGroupCoordinates(raPlatform, decPlatform, solarPanelOrientation=0):
         Declination of the pointing of the Platform [rad]
     solarPanelOrientation : float
         Orientation of the solar panel [rad]
-        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1, Q2, Q3, mQ4)
+        This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1, Q2, Q3, Q4)
+        north of the ecliptic, and (0, -pi/2, -pi, -3pi/2) south of the ecliptic
 
     Return
     ------
@@ -1947,6 +1975,7 @@ def calculateSubfieldAroundCoordinates(subfieldSizeX, subfieldSizeY, raStar, dec
     solarPanelOrientation : float
         Orientation of the solar panel [rad]
         This corresponds to (0, pi/2, pi, 3pi/2) for quarters (Q1, Q2, Q3, Q4)
+        north of the ecliptic, and (0, -pi/2, -pi, -3pi/2) south of the ecliptic
     tiltAngle : float
         Tilt (altitude) angle of the camera w.r.t. the platform z-axis [rad]
     azimuthAngle : float
