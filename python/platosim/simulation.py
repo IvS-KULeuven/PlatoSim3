@@ -1805,7 +1805,7 @@ class Simulation(object):
 
         alphaPlatformDeg = self["Platform/Orientation/Angles/RAPointing"]  = alpha
         deltaPlatformDeg = self["Platform/Orientation/Angles/DecPointing"] = delta
-        kappaPlatformDeg = self["Platform/Orientation/Angles/SolarPanelOrientation"] = ut.getSolarPanelOrientation(kappa, quarter)
+        kappaPlatformDeg = self["Platform/Orientation/Angles/SolarPanelOrientation"] = ut.getSolarPanelOrientation(kappa, quarter, alpha, delta)
 
         # Convert coordinates to radians
         
@@ -1914,7 +1914,7 @@ class Simulation(object):
         # NOTE: with the following line the value for the solarPanelOrientation is no longer consistent
         #       with the value in the yaml file.
 
-        solarPanelOrientation = np.deg2rad(math.fmod(quarter * 90., 360.) - 6)
+        solarPanelOrientation = np.deg2rad(ut.getSolarPanelOrientation(-6, quarter, np.rad2deg(raPlatform), np.rad2deg(decPlatform)))
 
         raTargets  = np.deg2rad(ra)                               # [rad]
         decTargets = np.deg2rad(dec)                              # [rad]

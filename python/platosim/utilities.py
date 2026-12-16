@@ -25,6 +25,8 @@ from scipy.stats import gaussian_kde
 from scipy import constants as c
 from tqdm import tqdm
 
+import platosim.referenceFrames as rf
+
 # Backward compatability
 try:
     from scipy.integrate import cumulative_trapezoid
@@ -987,21 +989,33 @@ def getPointingField(name, unit='deg', system='icrs'):
         errorcode('error', 'Unit do not exist! Use either "deg" or "rad"')
 
         
-def getSolarPanelOrientation(kappa, quarter):
+def getSolarPanelOrientation(kappa, quarter, alpha, delta):
     """Fetch solar panel orientation for specific mission quarter.
+
+    The platform rolls 90 degrees every quarter to keep the solar panels (X_PLM)
+    pointed towards the Sun. The Sun moves around the north ecliptic pole towards
+    increasing ecliptic longitude, so the roll angle (a positive rotation around
+    the pointing axis Z_PLM) increases for a pointing field north of the ecliptic,
+    and decreases for a pointing field south of the ecliptic.
 
     Parameters
     ----------
+    kappa : float
+        Orientation of the solar panels (i.e. roll angle) in Q1 [deg]
     quarter : int
         Mission quarter number (starting from 1)
-    kappa : float
-        Orientation of the solar panels (i.e. roll angle) [deg]
+    alpha : float
+        Right ascension of the platform pointing [deg]
+    delta : float
+        Declination of the platform pointing [deg]
 
     Return
     ------
     The corrected roll angle of the spacecraft [deg]
     """
-    return math.fmod(quarter * 90, 360) - 90 + kappa        
+    _, beta = rf.equatorial2ecliptic(np.deg2rad(alpha), np.deg2rad(delta))
+    rollDirection = 1 if beta > 0 else -1
+    return rollDirection * (math.fmod(quarter * 90, 360) - 90) + kappa
 
 
 def getJitterNoiseLimitNSR(rms, tdur=3600, camType='normal'):

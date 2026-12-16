@@ -78,6 +78,10 @@
 
 *** Bugfixes in `picsim.py`, `varsim.py`, `varsource.py`, `starquery.py`, `plot.py`, and `simfile.py` after the upgrade to Python 3.12.
 
+*** Bugfix of the roll direction of the platform between quarters for pointing fields south of the ecliptic (e.g. LOPS2), where the solar panels pointed away from the Sun in Q2 and Q4. The solar panel orientation now changes by -90 degrees per quarter for these fields, and still by +90 degrees for northern fields (e.g. LOPN1). `utilities.getSolarPanelOrientation()` now also needs the pointing coordinates (`alpha`, `delta`), and `Simulation.getSubPixelPositions()` uses the same function, which also removes a 90 degree offset of its roll angle.
+
+*** Bugfix of `referenceFrames.sunSkyCoordinatesAwayfromPlatformPointing()`, where the Sun was plotted on the opposite side of the sky for pointing fields north of the ecliptic (e.g. LOPN1).
+
 *** Bugfix of the target IDs in `platonium.py`.
 
 *** Bugfix in `platonium.py` when copying pipeline output to existing directories.
